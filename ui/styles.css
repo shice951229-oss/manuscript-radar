@@ -98,7 +98,7 @@ button, select, input, textarea {
 }
 .textarea { resize: vertical; min-height: 80px; }
 
-.wrap { max-width: 1160px; margin: 0 auto; padding: 0 20px; }
+.wrap { max-width: 1260px; margin: 0 auto; padding: 0 20px; }
 
 .topbar {
   position: sticky;
@@ -110,10 +110,13 @@ button, select, input, textarea {
 .topbar-inner {
   display: flex;
   align-items: center;
-  gap: 14px;
-  min-height: 62px;
-  flex-wrap: wrap;
+  gap: 10px;
+  min-height: 60px;
+  flex-wrap: nowrap;
   padding: 8px 0;
+}
+@media (max-width: 1020px) {
+  .topbar-inner { flex-wrap: wrap; }
 }
 .brand {
   display: flex;
@@ -220,6 +223,11 @@ main.wrap { padding-top: 20px; padding-bottom: 48px; }
 }
 .paper-card.stalled { border-left: 4px solid #f59e0b; }
 .paper-card.urgent { border-left: 4px solid #dc2626; }
+.paper-card.pinned {
+  border-color: var(--ok);
+  border-left: 4px solid var(--ok);
+  background: linear-gradient(90deg, var(--ok-soft) 0%, var(--surface) 28%);
+}
 .paper-head {
   display: flex;
   align-items: center;
@@ -239,6 +247,11 @@ main.wrap { padding-top: 20px; padding-bottom: 48px; }
   border: 1px solid var(--border);
   color: var(--muted);
   background: var(--surface-alt);
+}
+.badge-new {
+  color: #fff;
+  background: var(--ok);
+  letter-spacing: 0.2px;
 }
 .paper-journal { font-weight: 700; font-size: 15px; }
 .paper-title { font-size: 13.5px; color: var(--text); line-height: 1.45; }
@@ -284,6 +297,10 @@ main.wrap { padding-top: 20px; padding-bottom: 48px; }
 .alert-strip.error {
   background: var(--danger-soft);
   color: var(--danger);
+}
+.alert-strip.changed {
+  background: var(--ok-soft);
+  color: var(--ok);
 }
 .paper-actions {
   display: flex;

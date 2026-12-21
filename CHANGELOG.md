@@ -1,0 +1,44 @@
+# 更新日志（Changelog）
+
+本文件记录 **Manuscript Radar · 科研投稿雷达** 的所有重要版本变更。
+
+---
+
+## [1.2.18] - 2026-12-22
+
+### 新增功能
+- **新变动稿件自动置顶**：巡检检测到状态变化后，对应稿件自动置顶并高亮绿色边框、显示「新变动 · 已置顶」角标与「旧状态 → 新状态」变更提示条；控制台与弹窗列表同步置顶排序。
+- **已读管理**：不再在打开控制台时自动清空未读标记，改为提供单篇 **「已阅并取消置顶」** 与工具栏 **「全部标为已读 (N)」** 按钮。
+- **ScholarOne Manuscripts 全流程支持**：支持 `*.manuscriptcentral.com` 登录表单（`USERID` / `PASSWORD` / `#logInButton`）、登录后在页面主世界（`world: 'MAIN'`）自动点击 `Author` 与 `Submitted Manuscripts` / `Manuscripts with Decisions`，并优先解析 `Awaiting Admin Processing`、`Awaiting AE Assignment` 等具体状态。
+- **主流投稿域名白名单全量覆盖**：将内置 104 本主流期刊涉及的全部 25 组官方 HTTPS 域名纳入 `manifest.json` 权限与白名单（补齐 ScholarOne、MDPI、PeerJ、AHA、Neurology、Research Exchange、Science、PNAS、NEJM、JAMA、ACP、JCI、Cureus、DovePress 等，覆盖率 104/104）。
+- **已存数据自动迁移**：升级重载后自动修复本地已保存记录中的撞车 EM 期刊地址，并按最新规则重算历史错误阶段分类。
+
+### 关键修复
+- **Editorial Manager（EM）解析与登录全面修复**：
+  - 修复 EM + ORCID 账号误走本地账密框的问题，新增标准 Aries EM 弹窗（`OrcidPopUp.aspx?authenticate=1`）与 Identity SSO 两种 ORCID 静默授权登录流程，且在 `default2.aspx` 落到 `mainpage.html`（如 Wolters Kluwer / LWW 期刊）时自动直跳 `/{journal}/login.ashx`。
+  - 修复刚提交、尚未分配 `Manuscript Number` 的 EM 新稿件被跳过的问题（改为仅在编号与标题均为空时跳过）。
+  - 修复 `default2.aspx` 同源 `iframe` 外壳页读取与多行表头 / `colspan` 列对齐；当页面同时存在空表与 `Author Main Menu` 时回退扫描全部非空目录，并在直接跳转无结果时在 `MAIN` 世界点击目录链接。
+  - 扩大 EM 目录抓取范围（补齐 `Submissions Waiting for Author's Approval`、`Submissions Sent Back to Author`、`Incomplete Submissions`、`New Submissions`），并跳过 `(0)` 空目录。
+  - 实测核验全部 37 个 EM 期刊缩写，修正 9 个错误/撞车地址（*Behavioural Brain Research* → `bbres`、*Neurotherapeutics* → `neurot`、*Neurobiology of Disease* → `ynbdi`、*Journal of Affective Disorders* → `jafd`、*International Journal of Nursing Studies* → `ns`、*The Spine Journal* → `spinee`、*Archives of Physical Medicine and Rehabilitation* → `archives-pmr`、*Computers in Biology and Medicine* → `cibm`、*Artificial Intelligence in Medicine* → `aiim`）；更新 *Neuropsychobiology* 至 ScholarOne 入口。
+- **多 ORCID 作者切换防串号**：
+  - 切换 ORCID 作者前先登出 Springer Nature IDP（`idp.springernature.com/logout`），防止残留 Cookie 导致详情页返回 `Not Found`。
+  - 登出 `orcid.org/signout` 后轮询等待并确认进入全新登录表单，填写前先清空残留邮箱防止拼接；登录后校验页面 ORCID iD 与目标账号一致；遇到 `Not Found` 自动清空会话并自愈重试一次。
+  - 补齐 Springer Nature 登录页「Continue with ORCID」自动点击，以及英文与浏览器自动翻译中文页面（含 `YYYY年MM月DD日`）的双语解析。
+- **状态分类误判修复**：
+  - 修复 Springer Nature 外审详情中的 `"2 reviewer(s) that have accepted to review"` 被误分类为 **「已接收」** 的问题（改为只按主状态词分类并排除审稿人接受邀请表述，同时精简审稿进度摘要）。
+- **稳定性、真静默与安全优化**：
+  - **彻底恢复无打扰静默巡检**：针对部分 Chromium / ego-lite 浏览器忽略 `state: 'minimized'` 导致弹出可见窗口的问题，改为优先在现有窗口内使用单个 **`active: false, pinned: true` 后台静默固定标签页**（不切屏、不弹窗、不抢焦点，查完自动关闭）；同时强化 Pass 1 HTTP 预检，对已登录的 Editorial Manager 直接尝试 `AuthorMainMenu.aspx` 并跳过 `(0)` 空目录。
+  - **顶部导航栏单行布局优化**：加宽容器（`1260px`）并精简上次巡检时间显示（悬停看完整时间），确保「静默巡检全部」按钮在桌面端稳定单行展示。
+  - 修复离屏 `DOMParser` 解析含内联事件 HTML 时触发的 CSP 警告：解析前剥离 `<script>`、`<style>`、`<noscript>` 与标签内 `on*=` 属性。
+  - 后台标签页中途被关闭时自动重建；延长各平台异步表格轮询等待时间避免提前关闭。
+  - 去除误导性的「请检查账号密码」兜底文案，改由红条与巡检日志精确展示真实原因。
+
+---
+
+## [1.1.0] - 2026-12-21
+
+### 新增与优化
+- 通用化改造：移除个人定制指标卡片，完整展示 **中科院分区（1区–4区）** 与 **JCR 分区（Q1–Q4）** 交互式统计与筛选。
+- 新增 **主流期刊库** 标签页（内置 104 本期刊、8 大类别，支持联想自动带入平台、网址与分区）。
+- 升级两层静默查询机制（Service Worker 离屏解析优先，最小化后台窗口回退）。
+- 开源公开版使用虚构示例预设数据，源码零凭据、零隐私泄露，并附暗色主题预览图。

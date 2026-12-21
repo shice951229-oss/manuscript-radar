@@ -24,6 +24,11 @@
       padding: 8px 10px; display: grid; gap: 3px; cursor: pointer;
     }
     .pop-item:hover { border-color: var(--primary); }
+    .pop-item.pinned {
+      border-color: var(--ok);
+      border-left: 3px solid var(--ok);
+      background: linear-gradient(90deg, var(--ok-soft) 0%, var(--surface) 40%);
+    }
     .pop-item-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
     .pop-journal { font-weight: 700; font-size: 13px; }
     .pop-title { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

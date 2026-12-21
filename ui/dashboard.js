@@ -21,6 +21,7 @@ import {
   resetToPresets,
   papersToMarkdown,
   papersToCsv,
+  markPaperSeen,
   markAllSeen,
 } from '../lib/store.js';
 import { setAccountSecret, deleteAccountSecret, getSavedSecretFlags } from '../lib/vault.js';
@@ -88,9 +89,16 @@ async function loadAndRender() {
   const btnAll = document.getElementById('btnCheckAll');
   btnAll.disabled = !!resp?.isChecking;
   btnAll.textContent = resp?.isChecking ? '静默巡检中...' : '静默巡检全部';
-  document.getElementById('lastCheckText').textContent = appState.meta?.lastFullCheckAt
-    ? `上次巡检：${new Date(appState.meta.lastFullCheckAt).toLocaleString('zh-CN')}`
-    : '尚未执行自动巡检';
+  const lastEl = document.getElementById('lastCheckText');
+  if (appState.meta?.lastFullCheckAt) {
+    const d = new Date(appState.meta.lastFullCheckAt);
+    const pad = (n) => String(n).padStart(2, '0');
+    lastEl.textContent = `上次：${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    lastEl.title = `上次巡检：${d.toLocaleString('zh-CN')}`;
+  } else {
+    lastEl.textContent = '待首次巡检';
+    lastEl.title = '';
+  }
 
   renderKpis();
   renderTierSummary();
@@ -202,6 +210,14 @@ function filteredPapers() {
     }
     return true;
   }).sort((a, b) => {
+    const ua = a.unseen ? 1 : 0;
+    const ub = b.unseen ? 1 : 0;
+    if (ua !== ub) return ub - ua;
+    if (ua && ub) {
+      const ca = a.lastChangedAt || a.updatedAt || 0;
+      const cb = b.lastChangedAt || b.updatedAt || 0;
+      if (ca !== cb) return cb - ca;
+    }
     const oa = STAGES[a.stage || classifyStage(a.status)]?.order ?? 9;
     const ob = STAGES[b.stage || classifyStage(b.status)]?.order ?? 9;
     if (oa !== ob) return oa - ob;
@@ -211,6 +227,12 @@ function filteredPapers() {
 
 function renderPapers() {
   const list = document.getElementById('paperList');
+  const markBtn = document.getElementById('btnMarkAllSeen');
+  const unseenTotal = appState.papers.filter((p) => p.unseen).length;
+  if (markBtn) {
+    markBtn.style.display = unseenTotal > 0 ? '' : 'none';
+    markBtn.textContent = `全部标为已读 (${unseenTotal})`;
+  }
   const accMap = new Map(appState.accounts.map((a) => [a.id, a]));
   const rows = filteredPapers();
 
@@ -237,9 +259,12 @@ function renderPapers() {
         </div>`
       : '';
 
+    const latestHist = (p.history || []).slice().reverse().find((h) => h.from);
+
     return `
-      <article class="paper-card ${stall ? (stall.level === 'urgent' ? 'urgent' : 'stalled') : ''}">
+      <article class="paper-card ${p.unseen ? 'pinned' : (stall ? (stall.level === 'urgent' ? 'urgent' : 'stalled') : '')}">
         <div class="paper-head">
+          ${p.unseen ? `<span class="badge badge-new">新变动 · 已置顶</span>` : ''}
           <span class="badge" style="color:${st.color};background:${st.bg};">${esc(st.label)}</span>
           <span class="badge" style="color:${role.color};background:${role.bg};">${esc(role.label)}</span>
           <span class="paper-journal">${esc(p.journal)}</span>
@@ -259,6 +284,12 @@ function renderPapers() {
           <span>账号：${esc(acc ? acc.label : '未绑定')} ${hasPwd ? '<b style="color:#059669;">✓已存密</b>' : '<span class="faint">未存密</span>'}</span>
         </div>
         ${chainHtml}
+        ${p.unseen ? `
+          <div class="alert-strip changed">
+            <span>状态已更新${latestHist ? `：${esc(latestHist.from)} → ${esc(latestHist.status)}` : `：${esc(p.status)}`}${p.lastChangedAt ? `（${formatShortDate(p.lastChangedAt)}）` : ''}</span>
+            <button class="btn btn-sm" data-act="seen" data-id="${esc(p.id)}">已阅并取消置顶</button>
+          </div>
+        ` : ''}
         ${stall ? `
           <div class="alert-strip">
             <span>⚠️ ${esc(stall.reason)}</span>
@@ -445,14 +476,32 @@ async function handlePaperAction(act, id) {
   const paper = appState.papers.find((p) => p.id === id);
   if (!paper) return;
 
-  if (act === 'timeline') {
+  if (act === 'seen') {
+    await markPaperSeen(id);
+    await chrome.runtime.sendMessage({ type: 'update-badge' }).catch(() => {});
+    await loadAndRender();
+  } else if (act === 'timeline') {
     if (expandedTimelines.has(id)) expandedTimelines.delete(id);
     else expandedTimelines.add(id);
     renderPapers();
   } else if (act === 'check') {
     showToast(`正在静默查询 ${paper.journal}...`);
-    const resp = await chrome.runtime.sendMessage({ type: 'run-check', paperIds: [id] });
-    showToast(resp?.result?.ok ? `${paper.journal} 查询完成` : `查询跳过：${resp?.result?.errors?.[0]?.error || '请检查账号密码'}`);
+    try {
+      const resp = await chrome.runtime.sendMessage({ type: 'run-check', paperIds: [id] });
+      if (!resp) {
+        showToast('后台服务未响应（请按 F5 刷新当前页面后重试）');
+      } else if (!resp.ok) {
+        showToast(`查询出错：${resp.error || '未知错误'}`);
+      } else if (resp.result?.skipped) {
+        showToast('已有巡检任务正在后台运行，请稍候再试');
+      } else if (resp.result?.ok) {
+        showToast(`${paper.journal} 查询完成${resp.result.changed ? '（有新变动，已置顶）' : ''}`);
+      } else {
+        showToast(`查询跳过：${resp.result?.errors?.[0]?.error || '未获取到状态，请查看「设置与备份」日志'}`);
+      }
+    } catch (e) {
+      showToast(/invalidated/i.test(e?.message || '') ? '扩展已更新，请按 F5 刷新当前页面' : `通信失败：${e?.message || e}`);
+    }
     await loadAndRender();
   } else if (act === 'email') {
     const mail = generateInquiryEmail(paper);
@@ -770,9 +819,22 @@ document.getElementById('btnCheckAll').addEventListener('click', async () => {
   btn.disabled = true;
   btn.textContent = '静默巡检中...';
   showToast('正在后台静默巡检全部稿件（不会打断当前页面）...');
-  const resp = await chrome.runtime.sendMessage({ type: 'run-check' });
-  const r = resp?.result || {};
-  showToast(`巡检完成：成功 ${r.ok || 0}（纯静默 ${r.silentOk || 0}），变化 ${r.changed || 0}，跳过 ${r.failed || 0}`);
+  try {
+    const resp = await chrome.runtime.sendMessage({ type: 'run-check' });
+    if (!resp) {
+      showToast('后台服务未响应（请按 F5 刷新页面后重试）');
+    } else if (!resp.ok) {
+      showToast(`巡检出错：${resp.error || '未知错误'}`);
+    } else if (resp.result?.skipped) {
+      showToast('已有巡检任务正在后台运行，请稍候再试');
+    } else {
+      const r = resp.result || {};
+      const changedTip = r.changed > 0 ? `，变化 ${r.changed}（已置顶）` : `，变化 ${r.changed || 0}`;
+      showToast(`巡检完成：成功 ${r.ok || 0}（纯静默 ${r.silentOk || 0}）${changedTip}，跳过 ${r.failed || 0}`);
+    }
+  } catch (e) {
+    showToast(/invalidated/i.test(e?.message || '') ? '扩展已更新，请按 F5 刷新当前页面' : `通信失败：${e?.message || e}`);
+  }
   await loadAndRender();
 });
 
@@ -854,5 +916,11 @@ document.getElementById('btnClearLogs').addEventListener('click', async () => {
   await loadAndRender();
 });
 
-markAllSeen().then(() => chrome.runtime.sendMessage({ type: 'update-badge' })).catch(() => {});
+document.getElementById('btnMarkAllSeen').addEventListener('click', async () => {
+  await markAllSeen();
+  await chrome.runtime.sendMessage({ type: 'update-badge' }).catch(() => {});
+  showToast('已全部标为已读');
+  await loadAndRender();
+});
+
 loadAndRender();

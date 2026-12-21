@@ -32,6 +32,14 @@ async function render() {
   `;
 
   const sorted = [...active].sort((a, b) => {
+    const ua = a.unseen ? 1 : 0;
+    const ub = b.unseen ? 1 : 0;
+    if (ua !== ub) return ub - ua;
+    if (ua && ub) {
+      const ca = a.lastChangedAt || a.updatedAt || 0;
+      const cb = b.lastChangedAt || b.updatedAt || 0;
+      if (ca !== cb) return cb - ca;
+    }
     const oa = STAGES[a.stage || classifyStage(a.status)]?.order ?? 9;
     const ob = STAGES[b.stage || classifyStage(b.status)]?.order ?? 9;
     if (oa !== ob) return oa - ob;
@@ -42,9 +50,9 @@ async function render() {
     const st = STAGES[p.stage || classifyStage(p.status)] || STAGES.submitted;
     const stall = detectStall(p, settings);
     return `
-      <div class="pop-item" data-url="${esc(p.checkUrl || '')}">
+      <div class="pop-item ${p.unseen ? 'pinned' : ''}" data-url="${esc(p.checkUrl || '')}">
         <div class="pop-item-top">
-          <span class="pop-journal">${esc(p.journal)}</span>
+          <span class="pop-journal">${p.unseen ? '<span class="badge badge-new" style="margin-right:4px;padding:1px 6px;font-size:10px;">新</span>' : ''}${esc(p.journal)}</span>
           <span class="badge" style="color:${st.color};background:${st.bg};">${esc(stall ? '停滞预警' : st.label)}</span>
         </div>
         <div class="pop-title">${esc(p.title)}</div>
