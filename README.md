@@ -4,6 +4,8 @@
 
 **纯本机运行、无任何第三方服务器、零遥测、多账号 AES-256-GCM 加密存储。**
 
+![Manuscript Radar 界面预览](assets/dashboard-preview.jpg)
+
 ---
 
 ## 核心特性
