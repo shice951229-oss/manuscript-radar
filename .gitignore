@@ -1,0 +1,7 @@
+*.local.js
+*.bak.js
+*.backup.json
+*backup*.json
+.DS_Store
+Thumbs.db
+node_modules/

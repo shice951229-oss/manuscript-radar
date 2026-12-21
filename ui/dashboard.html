@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Manuscript Radar · 科研投稿雷达</title>
+  <link rel="icon" href="../icons/48.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <div class="brand">
+        <img src="../icons/48.png" alt="">
+        <span>Manuscript Radar <small>科研投稿雷达</small></span>
+      </div>
+      <nav class="tabs" id="navTabs">
+        <button class="tab active" data-tab="papers">稿件雷达</button>
+        <button class="tab" data-tab="journals">主流期刊库</button>
+        <button class="tab" data-tab="accounts">账号矩阵</button>
+        <button class="tab" data-tab="chains">转投轨迹</button>
+        <button class="tab" data-tab="settings">设置与备份</button>
+      </nav>
+      <span class="grow"></span>
+      <span class="faint" id="lastCheckText" style="font-size:12px;"></span>
+      <button class="btn" id="btnAddPaper">+ 新增稿件</button>
+      <button class="btn btn-primary" id="btnCheckAll">静默巡检全部</button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <!-- Tab 1: Papers -->
+    <section class="panel active" id="panel-papers">
+      <div class="kpi-grid" id="kpiGrid"></div>
+      <div class="tier-summary" id="tierSummary"></div>
+      <div class="toolbar">
+        <div class="chips" id="filterChips">
+          <button class="chip active" data-filter="all">全部</button>
+          <button class="chip" data-filter="review">外审中</button>
+          <button class="chip" data-filter="editor">编辑/提交</button>
+          <button class="chip" data-filter="attention">待决定/需处理/停滞</button>
+        </div>
+        <span class="grow"></span>
+        <select class="select" id="casFilter" style="width:auto;min-width:118px;">
+          <option value="all">中科院：全部</option>
+          <option value="1区">中科院 1区</option>
+          <option value="2区">中科院 2区</option>
+          <option value="3区">中科院 3区</option>
+          <option value="4区">中科院 4区</option>
+        </select>
+        <select class="select" id="jcrFilter" style="width:auto;min-width:112px;">
+          <option value="all">JCR：全部</option>
+          <option value="Q1">JCR Q1</option>
+          <option value="Q2">JCR Q2</option>
+          <option value="Q3">JCR Q3</option>
+          <option value="Q4">JCR Q4</option>
+        </select>
+        <select class="select" id="ownerFilter" style="width:auto;min-width:112px;"></select>
+        <input class="input" id="searchInput" placeholder="搜索期刊 / 标题 / 稿件号..." style="width:210px;">
+      </div>
+      <div class="paper-list" id="paperList"></div>
+    </section>
+
+    <!-- Tab 2: Mainstream Journals Directory -->
+    <section class="panel" id="panel-journals">
+      <div class="section-card">
+        <h3>主流学术期刊导航库（内置参考分区与投稿入口）</h3>
+        <div class="muted" style="font-size:13px;">涵盖综合顶刊、临床医学、神经科学、精神心理、公卫老年护理、疼痛康复影像、免疫生医、工程/计算机/AI 等主流期刊。点击「添加追踪」即可自动带入平台、投稿地址、中科院 1–4 区、JCR Q1–Q4 及参考 IF。</div>
+        <div class="toolbar">
+          <div class="chips" id="journalCatChips"></div>
+          <span class="grow"></span>
+          <select class="select" id="journalCasFilter" style="width:auto;min-width:115px;">
+            <option value="all">中科院：全部</option>
+            <option value="1区">中科院 1区</option>
+            <option value="2区">中科院 2区</option>
+            <option value="3区">中科院 3区</option>
+            <option value="4区">中科院 4区</option>
+          </select>
+          <select class="select" id="journalJcrFilter" style="width:auto;min-width:105px;">
+            <option value="all">JCR：全部</option>
+            <option value="Q1">JCR Q1</option>
+            <option value="Q2">JCR Q2</option>
+            <option value="Q3">JCR Q3</option>
+            <option value="Q4">JCR Q4</option>
+          </select>
+          <input class="input" id="journalSearch" placeholder="搜索期刊名或出版社..." style="width:220px;">
+        </div>
+      </div>
+      <div class="journal-grid" id="journalGrid"></div>
+    </section>
+
+    <!-- Tab 3: Accounts -->
+    <section class="panel" id="panel-accounts">
+      <div class="section-card">
+        <h3>多账号本机加密库</h3>
+        <div class="muted" style="font-size:13px;">
+          支持<strong>无限个 ORCID / Editorial Manager 独立账号 / Wiley / Frontiers / Karger 账号并存</strong>，适合个人多邮箱或课题组协作查稿。所有密码均使用浏览器本地不可导出的 AES-GCM 密钥（IndexedDB）加密存储，只发往所属官方 HTTPS 登录域名，绝不上传至任何服务器。
+        </div>
+      </div>
+      <div class="grid-2" id="accountGrid"></div>
+      <div class="section-card">
+        <h3>+ 添加新账号配置</h3>
+        <div class="acc-form" style="grid-template-columns: 1.2fr 0.8fr 1.2fr auto;">
+          <input class="input" id="newAccLabel" placeholder="备注名（如：个人 · ORCID）">
+          <select class="select" id="newAccType">
+            <option value="orcid">ORCID 账号</option>
+            <option value="em">EM 独立账号</option>
+            <option value="wiley">Wiley 账号</option>
+            <option value="frontiers">Frontiers 账号</option>
+            <option value="karger">Karger 账号</option>
+            <option value="generic">其他平台</option>
+          </select>
+          <input class="input" id="newAccHint" placeholder="登录邮箱 / 用户名提示">
+          <button class="btn btn-primary" id="btnAddAccount">添加</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 4: Transfer Chains -->
+    <section class="panel" id="panel-chains">
+      <div class="section-card">
+        <h3>稿件转投完整链路追踪</h3>
+        <div class="muted" style="font-size:13px;">把同一篇论文历次拒稿、建议转投、搁置预问询和当前期刊串联成一条完整轨迹，便于复盘投稿路径。</div>
+      </div>
+      <div class="paper-list" id="chainList"></div>
+    </section>
+
+    <!-- Tab 5: Settings & Backup -->
+    <section class="panel" id="panel-settings">
+      <div class="section-card">
+        <h3>静默巡检与预警设置</h3>
+        <div class="form-row">
+          <label>自动静默巡检周期</label>
+          <select class="select" id="setInterval" style="max-width:240px;">
+            <option value="0">仅手动巡检</option>
+            <option value="60">每 1 小时</option>
+            <option value="240">每 4 小时（推荐）</option>
+            <option value="720">每 12 小时</option>
+            <option value="1440">每 24 小时</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label>编辑阶段停滞阈值（天）</label>
+          <input class="input" type="number" id="setStallEditor" min="7" max="120" style="max-width:140px;">
+        </div>
+        <div class="form-row">
+          <label>外审阶段停滞阈值（天）</label>
+          <input class="input" type="number" id="setStallReview" min="30" max="365" style="max-width:140px;">
+        </div>
+        <div class="form-row">
+          <label>通知与静默策略</label>
+          <div style="display:grid;gap:6px;font-size:13px;">
+            <label><input type="checkbox" id="setNotify"> 状态变化时发送桌面通知</label>
+            <span class="muted" style="font-size:12px;">查询策略已固定为<strong>纯静默后台执行</strong>：优先使用后台 HTTP 请求解析；仅在需要重新登录时短暂开启最小化无焦点后台窗口，完成后自动销毁，不会打断当前浏览界面。</span>
+          </div>
+        </div>
+        <div>
+          <button class="btn btn-primary" id="btnSaveSettings">保存设置</button>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <h3>导出与加密备份</h3>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn" id="btnExportMd">导出 Markdown 汇总</button>
+          <button class="btn" id="btnExportCsv">导出 CSV 表格</button>
+          <button class="btn btn-danger" id="btnResetPresets">重置示例数据</button>
+        </div>
+        <div class="form-row" style="margin-top:6px;">
+          <label>备份密码（≥8 位）</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input class="input" type="password" id="backupPass" placeholder="用于加密/解密备份文件" style="max-width:260px;">
+            <button class="btn" id="btnExportBackup">导出加密备份 JSON</button>
+            <button class="btn" id="btnImportBackup">导入备份 JSON</button>
+            <input type="file" id="backupFileInput" accept=".json" hidden>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <h3>巡检运行日志</h3>
+          <button class="btn btn-sm" id="btnClearLogs">清空日志</button>
+        </div>
+        <div class="log-box" id="logBox"></div>
+      </div>
+    </section>
+  </main>
+
+  <datalist id="journalDatalist"></datalist>
+
+  <!-- Modal -->
+  <div class="modal-backdrop" id="modalBackdrop">
+    <div class="modal" id="modalBox">
+      <div class="modal-head">
+        <h3 id="modalTitle">标题</h3>
+        <button class="btn btn-sm" id="modalClose">关闭</button>
+      </div>
+      <div id="modalBody" style="display:grid;gap:10px;"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script src="dashboard.js" type="module"></script>
+</body>
+</html>

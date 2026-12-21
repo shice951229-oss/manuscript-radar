@@ -1,0 +1,58 @@
+{
+  "manifest_version": 3,
+  "name": "Manuscript Radar · 科研投稿雷达",
+  "short_name": "ManuscriptRadar",
+  "version": "1.1.0",
+  "description": "面向科研人员与课题组的通用投稿进度追踪扩展：内置主流期刊库（中科院 1–4 区 / JCR Q1–Q4），支持静默后台查询、多 ORCID 与独立账号并存、转投链路追踪、停滞预警与催稿信生成。纯本机加密存储。",
+  "minimum_chrome_version": "121",
+  "icons": {
+    "16": "icons/16.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "action": {
+    "default_title": "Manuscript Radar · 科研投稿雷达",
+    "default_popup": "ui/popup.html",
+    "default_icon": {
+      "16": "icons/16.png",
+      "48": "icons/48.png"
+    }
+  },
+  "options_ui": {
+    "page": "ui/dashboard.html",
+    "open_in_tab": true
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "storage",
+    "unlimitedStorage",
+    "alarms",
+    "notifications",
+    "tabs",
+    "scripting",
+    "activeTab",
+    "offscreen",
+    "clipboardWrite"
+  ],
+  "host_permissions": [
+    "https://*.editorialmanager.com/*",
+    "https://*.springernature.com/*",
+    "https://*.nature.com/*",
+    "https://authors.wiley.com/*",
+    "https://wiley.scienceconnect.io/*",
+    "https://review.frontiersin.org/*",
+    "https://www.frontiersin.org/*",
+    "https://orcid.org/*",
+    "https://karger.com/*",
+    "https://*.karger.com/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  }
+}
