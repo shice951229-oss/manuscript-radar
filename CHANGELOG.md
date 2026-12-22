@@ -4,6 +4,18 @@
 
 ---
 
+## [1.2.27] - 2026-12-22
+
+### 修复
+- **ScholarOne 管理员退回/草稿状态解析完善**：
+  - `parseGenericTable()` 新增识别 `Returned by Administrator / Editorial Office / Editor`、`Returned to Author`、`Sent Back to Author` 与 `Unsubmitted`，并保留组合状态（如 `Returned by Administrator (Draft)`）。
+  - 从 `Draft (<ID>)` 单元格中精准提取纯净稿件号（正则匹配标准连字符编号格式），避免混入前缀文字。
+  - 优先采用状态文本中的显式日期（如 `Returned by ... on DD-Mon-YYYY`），不再被表格中的 `CREATED` 创建日期覆盖。
+- **退回与草稿阶段归类修正**：
+  - `classifyStage()` 将 `returned by administrator`、`returned by editor`、`returned by editorial office`、`returned to author`、`unsubmitted`、`draft` 以及中文 `退回` / `需修改重投` / `未提交` 归入高优先级红色 **「需处理」（`action`）**，不再误落入默认的「编辑处理」；升级重载后自动纠偏历史卡片阶段。
+
+---
+
 ## [1.2.26] - 2026-12-22
 
 ### 关键修复
