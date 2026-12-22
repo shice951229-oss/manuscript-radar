@@ -4,6 +4,14 @@
 
 ---
 
+## [1.2.19] - 2026-12-22
+
+### 修复
+- **Frontiers Review Forum 状态误判修复**：修复 `parseFrontiers()` 在异步状态句未渲染完时误命中顶部静态 7 步进度条（如把 `Editorial Assignment` 误标为 `Review Finalized`）的问题。现仅匹配完整状态句或进度条中明确处于激活态的单个节点，未加载完成时返回 `emptyShell: true`。
+- **Frontiers SPA 静默轮询优化**：Frontiers 跳过无 JS 的 HTTP 预检，改走后台静默固定标签页并使用 `waitForTableItems()` 轮询等待最多 12 秒，确保真实状态渲染后再提取。
+
+---
+
 ## [1.2.18] - 2026-12-22
 
 ### 新增功能

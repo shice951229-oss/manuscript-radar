@@ -105,8 +105,8 @@ async function fetchEmFoldersSilent(folders) {
 /** Attempt 100% silent HTTP fetch (no tab/window created at all). Returns matched item or null if login/JS is needed. */
 async function trySilentFetch(paper) {
   if (!paper.checkUrl || !isOriginAllowed(paper.checkUrl)) return null;
-  // Wiley dashboard is a React SPA and ScholarOne requires JS login; skip straight to background worker tab.
-  if (paper.platform === 'wiley' || /manuscriptcentral\.com/i.test(paper.checkUrl)) return null;
+  // Wiley, ScholarOne, and Frontiers Review Forum are JS-rendered SPAs; skip straight to silent background worker tab.
+  if (paper.platform === 'wiley' || paper.platform === 'frontiers' || /manuscriptcentral\.com/i.test(paper.checkUrl)) return null;
 
   try {
     const res = await silentFetchHtml(paper.checkUrl);
@@ -497,7 +497,9 @@ async function checkInHiddenWindow(tabId, paper, account, secret, settings, curr
     ? await waitForEmReady(tabId)
     : paper.platform === 'snapp'
       ? await waitForSnappReady(tabId)
-      : await extractAndParse(tabId, paper.platform);
+      : (paper.platform === 'frontiers' || paper.platform === 'wiley')
+        ? await waitForTableItems(tabId, paper.platform, 12000)
+        : await extractAndParse(tabId, paper.platform);
 
   if (parsed.needLogin && hasSavedSecret) {
     if (account?.type === 'orcid' && paper.platform === 'em') {
