@@ -4,6 +4,19 @@
 
 ---
 
+## [1.2.26] - 2026-12-22
+
+### 关键修复
+- **彻底修复 Springer Nature `ERR_TOO_MANY_REDIRECTS` 与跨 ORCID 切号残留 `Not Found`**：
+  - 实测定位 `https://idp.springernature.com/logout` 会跳转到 HTTP 404，且 `idp_session`（带 `Secure`）与 `idp_session_http` / `idp_marker`（无 `Secure` 但通过 HTTPS 下发）一旦只清一半就会触发 `/auth/personal/springernature` ↔ `/authorize` 无限重定向循环。
+  - 新增 `cookies` 权限与 `https://*.springer.com/*`、`https://*.biomedcentral.com/*` host 权限（共 27 组）；实现 `clearSnAuthCookies()`，按 6 个精确认证 Cookie 名（`idp_session`、`idp_session_http`、`idp_marker`、`csrf-token`、`idp_remember`、`session`）× 全部 SN 官方子域与 `https://`/`http://` 双协议成对清理（含 `partitionKey`），不再访问返回 404 的 `/logout`。
+  - 遇到错误页时自动清理 SN 认证 Cookie 并自愈重试一次；若仍失败，红条直接展示具体域名路径与中文提示，巡检日志完整记录 `removed`、`remaining` 及异常（不再静默吞错）。
+- **修复新版 Editorial Manager（`useNewLoginUI`）账密登录**：
+  - `fillStandardLoginForm()` 改为在 `world: 'MAIN'` 执行（确保内联 `doLogin('author')` 角色提交正常生效），递归穿透 3 层同源 `iframe`，补充匹配 `input#passwordTextbox` / `input#username` 并扩大折叠切换按钮识别（如 `traditional login` / `editorial manager username`），成功打通 *JEK* 等期刊自动登录。
+- **ORCID 切号稳定性提升**：`signOutOrcidAndWaitSigninForm()` 优先走官方 `/signout`，若仍被弹回 `/my-orcid` 再补清 `orcid.org` Cookie 后重试。
+
+---
+
 ## [1.2.19] - 2026-12-22
 
 ### 修复

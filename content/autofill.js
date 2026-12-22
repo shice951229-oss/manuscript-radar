@@ -189,26 +189,33 @@ export function getPageAuthState() {
 }
 
 export function fillStandardLoginForm(username, password, preferAuthorBtn = true) {
-  // Check top document first, then same-origin iframe (Editorial Manager)
-  const docs = [document];
-  for (const fr of Array.from(document.querySelectorAll('iframe'))) {
+  // Check top document first, then nested same-origin iframes (Editorial Manager)
+  const docs = [];
+  const collect = (win, depth = 0) => {
+    if (!win || depth > 3) return;
     try {
-      if (fr.contentDocument) docs.push(fr.contentDocument);
+      if (win.document) docs.push(win.document);
+      for (const fr of Array.from(win.document?.querySelectorAll('iframe, frame') || [])) {
+        try {
+          if (fr.contentWindow && fr.contentDocument?.body) collect(fr.contentWindow, depth + 1);
+        } catch {}
+      }
     } catch {}
-  }
+  };
+  collect(window, 0);
 
   for (const d of docs) {
-    // Expand EM Elsevier accordion if collapsed
-    const expandBtn = Array.from(d.querySelectorAll('button, a, summary')).find((el) =>
-      /Alternatively,\s*use your username and password/i.test(el.textContent || '')
+    // Expand EM Elsevier Identity accordion if collapsed (new EM login UI)
+    const expandBtn = Array.from(d.querySelectorAll('button, a, summary, span, h3, div[role="button"]')).find((el) =>
+      /alternatively,\s*use your username|traditional login|editorial manager username/i.test((el.textContent || '').replace(/\s+/g, ' ').trim())
     );
-    const u = d.querySelector('input[name="username"], input[name="USERID" i], input#USERID, input[name="email"], input[type="email"], input[name="login"], input[aria-label*="user id" i]');
-    const p = d.querySelector('input[name="password"], input[name="PASSWORD" i], input#PASSWORD, input[type="password"]');
+    const u = d.querySelector('input[name="username"], input#username, input[name="USERID" i], input#USERID, input[name="email"], input[type="email"], input[name="login"], input[aria-label*="user id" i]');
+    const p = d.querySelector('input[name="password"], input#passwordTextbox, input[name="PASSWORD" i], input#PASSWORD, input[type="password"]');
     if (expandBtn && (!u || u.offsetParent === null)) {
       expandBtn.click();
     }
-    const u2 = d.querySelector('input[name="username"], input[name="USERID" i], input#USERID, input[name="email"], input[type="email"], input[name="login"], input[aria-label*="user id" i]');
-    const p2 = d.querySelector('input[name="password"], input[name="PASSWORD" i], input#PASSWORD, input[type="password"]');
+    const u2 = d.querySelector('input[name="username"], input#username, input[name="USERID" i], input#USERID, input[name="email"], input[type="email"], input[name="login"], input[aria-label*="user id" i]');
+    const p2 = d.querySelector('input[name="password"], input#passwordTextbox, input[name="PASSWORD" i], input#PASSWORD, input[type="password"]');
     if (u2 && p2) {
       const setVal = (el, val) => {
         el.focus();

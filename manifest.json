@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Manuscript Radar · 科研投稿雷达",
   "short_name": "ManuscriptRadar",
-  "version": "1.2.19",
+  "version": "1.2.26",
   "description": "面向科研人员与课题组的通用投稿进度追踪扩展：内置主流期刊库（中科院 1–4 区 / JCR Q1–Q4），支持静默后台查询、多 ORCID 与独立账号并存、转投链路追踪、停滞预警与催稿信生成。纯本机加密存储。",
   "minimum_chrome_version": "121",
   "icons": {
@@ -35,12 +35,15 @@
     "scripting",
     "activeTab",
     "offscreen",
-    "clipboardWrite"
+    "clipboardWrite",
+    "cookies"
   ],
   "host_permissions": [
     "https://*.editorialmanager.com/*",
     "https://*.springernature.com/*",
     "https://*.nature.com/*",
+    "https://*.springer.com/*",
+    "https://*.biomedcentral.com/*",
     "https://*.manuscriptcentral.com/*",
     "https://*.researchexchange.com/*",
     "https://authors.wiley.com/*",

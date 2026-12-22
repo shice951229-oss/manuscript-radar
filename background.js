@@ -223,27 +223,136 @@ async function waitForTableItems(tabId, platform, timeoutMs = 14000) {
 }
 
 async function safeExtractTab(tabId) {
-  const [res] = await chrome.scripting.executeScript({
-    target: { tabId },
-    func: extractFullHtmlSnapshot,
-  });
-  return res?.result || { url: '', html: '' };
+  try {
+    const [res] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: extractFullHtmlSnapshot,
+    });
+    return res?.result || { url: '', html: '' };
+  } catch (err) {
+    const msg = err?.message || String(err);
+    if (/error page/i.test(msg)) {
+      const t = await chrome.tabs.get(tabId).catch(() => null);
+      let where = '';
+      try {
+        if (t?.url) {
+          const u = new URL(t.url);
+          where = `${u.hostname}${u.pathname}`;
+        }
+      } catch {}
+      const e = new Error(`目标网站返回错误页或重定向循环${where ? `（${where}）` : ''}，请稍后重试`);
+      e.isErrorPage = true;
+      e.errorUrl = t?.url || '';
+      throw e;
+    }
+    throw err;
+  }
 }
 
-async function signOutPortalIfNeeded(tabId, platform) {
-  if (platform === 'snapp') {
-    await chrome.tabs.update(tabId, { url: 'https://idp.springernature.com/logout' });
-    await waitForTabComplete(tabId, 12000).catch(() => {});
-    await sleep(1400);
+const SN_AUTH_COOKIE_NAMES = ['idp_session', 'idp_session_http', 'idp_marker', 'csrf-token', 'idp_remember', 'session'];
+const SN_COOKIE_DOMAINS = ['springernature.com', 'nature.com', 'springer.com', 'biomedcentral.com'];
+
+async function clearSnAuthCookies() {
+  if (!chrome.cookies?.remove) return { removed: 0, remaining: -1 };
+  let removed = 0;
+  let remaining = -1;
+  try {
+    // 1) Explicitly remove known Springer Nature auth/session cookies across all matching schemes & subdomains.
+    const explicitUrls = [
+      'https://idp.springernature.com/',
+      'http://idp.springernature.com/',
+      'https://springernature.com/',
+      'http://springernature.com/',
+      'https://submission.springernature.com/',
+      'https://idp-personal-authenticator.springernature.com/',
+      'https://idp-external-authenticator.springernature.com/',
+    ];
+    for (const name of SN_AUTH_COOKIE_NAMES) {
+      for (const url of explicitUrls) {
+        const r = await chrome.cookies.remove({ url, name }).catch(() => null);
+        if (r) removed++;
+      }
+    }
+    // 2) Also remove any remaining cookies reported under SN domains (including partitioned cookies).
+    if (chrome.cookies.getAll) {
+      for (const domain of SN_COOKIE_DOMAINS) {
+        const list = await chrome.cookies.getAll({ domain }).catch(() => []);
+        for (const c of list) {
+          if (!/^(idp_|csrf|session|sn_auth|sn_sess|auth)/i.test(c.name)) continue;
+          const bare = String(c.domain || '').replace(/^\./, '').toLowerCase();
+          const path = c.path || '/';
+          for (const proto of ['https', 'http']) {
+            const details = { url: `${proto}://${bare}${path}`, name: c.name, storeId: c.storeId };
+            if (c.partitionKey) details.partitionKey = c.partitionKey;
+            const r = await chrome.cookies.remove(details).catch(() => null);
+            if (r) {
+              removed++;
+              break;
+            }
+          }
+        }
+      }
+      const left = await chrome.cookies.getAll({ domain: 'springernature.com' }).catch(() => []);
+      remaining = left.filter((c) => SN_AUTH_COOKIE_NAMES.includes(c.name)).length;
+    }
+  } catch (err) {
+    await appendLog('Springer Nature', `Cookie 清理异常：${err?.message || String(err)}`, 'warn');
+  }
+  return { removed, remaining };
+}
+
+async function clearDomainCookies(domains) {
+  if (!chrome.cookies?.getAll || !chrome.cookies?.remove) return { removed: 0, remaining: -1 };
+  let removed = 0;
+  let remaining = -1;
+  try {
+    for (const domain of domains) {
+      const list = await chrome.cookies.getAll({ domain }).catch(() => []);
+      for (const c of list) {
+        const bare = String(c.domain || '').replace(/^\./, '').toLowerCase();
+        const path = c.path || '/';
+        for (const proto of ['https', 'http']) {
+          const details = { url: `${proto}://${bare}${path}`, name: c.name, storeId: c.storeId };
+          if (c.partitionKey) details.partitionKey = c.partitionKey;
+          const res = await chrome.cookies.remove(details).catch(() => null);
+          if (res) {
+            removed++;
+            break;
+          }
+        }
+      }
+    }
+    remaining = 0;
+    for (const domain of domains) {
+      const left = await chrome.cookies.getAll({ domain }).catch(() => []);
+      remaining += left.length;
+    }
+  } catch (err) {
+    await appendLog('Cookie', `清理异常：${err?.message || String(err)}`, 'warn');
+  }
+  return { removed, remaining };
+}
+
+async function signOutPortalIfNeeded(tabId, platform, forceClearCookies = false) {
+  if (platform === 'snapp' && forceClearCookies) {
+    const res = await clearSnAuthCookies();
+    await appendLog(
+      'Springer Nature',
+      `切换会话清理 SN 认证 Cookie：removed=${res.removed}, remaining=${res.remaining}`,
+      res.remaining > 0 ? 'warn' : 'info'
+    );
+    await sleep(400);
   }
 }
 
 async function signOutOrcidAndWaitSigninForm(tabId) {
-  // Retry up to 2 times because Angular /signout runs async logout before clearing the cookie.
+  // Always use ORCID's official /signout endpoint first so no half-cleared cookie causes redirect loops.
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) {
+      await clearDomainCookies(['orcid.org']);
+    }
     await chrome.tabs.update(tabId, { url: 'https://orcid.org/signout' });
     await waitForTabComplete(tabId, 12000).catch(() => {});
-    // Wait until /signout finishes redirecting away (or up to ~6s)
     const soStart = Date.now();
     while (Date.now() - soStart < 6000) {
       await sleep(700);
@@ -483,8 +592,8 @@ async function checkInHiddenWindow(tabId, paper, account, secret, settings, curr
   const switchingOrcid = account?.type === 'orcid' && hasSavedSecret && currentOrcidIdRef.id !== account.id;
 
   if (switchingOrcid) {
-    // Sign out portal session (e.g. Springer Nature IDP) BEFORE switching ORCID so stale cookies never cause Not Found.
-    await signOutPortalIfNeeded(tabId, paper.platform);
+    // For Springer Nature, clear paired SSO cookies cleanly so stale sessions never trigger Not Found or /logout 404.
+    await signOutPortalIfNeeded(tabId, paper.platform, paper.platform === 'snapp');
     await ensureOrcidSession(tabId, account, secret, settings);
     currentOrcidIdRef.id = account.id;
   }
@@ -493,13 +602,26 @@ async function checkInHiddenWindow(tabId, paper, account, secret, settings, curr
   await waitForTabComplete(tabId, 20000);
   await sleep(1800);
 
-  let { snap, parsed } = paper.platform === 'em'
-    ? await waitForEmReady(tabId)
-    : paper.platform === 'snapp'
-      ? await waitForSnappReady(tabId)
-      : (paper.platform === 'frontiers' || paper.platform === 'wiley')
-        ? await waitForTableItems(tabId, paper.platform, 12000)
-        : await extractAndParse(tabId, paper.platform);
+  let snap;
+  let parsed;
+  try {
+    ({ snap, parsed } = paper.platform === 'em'
+      ? await waitForEmReady(tabId)
+      : paper.platform === 'snapp'
+        ? await waitForSnappReady(tabId)
+        : (paper.platform === 'frontiers' || paper.platform === 'wiley')
+          ? await waitForTableItems(tabId, paper.platform, 12000)
+          : await extractAndParse(tabId, paper.platform));
+  } catch (err) {
+    // Self-heal once if Springer Nature hit ERR_TOO_MANY_REDIRECTS due to leftover/corrupt cookies.
+    if (err?.isErrorPage && !isRetry && paper.platform === 'snapp') {
+      await clearSnAuthCookies();
+      await sleep(700);
+      currentOrcidIdRef.id = null;
+      return checkInHiddenWindow(tabId, paper, account, secret, settings, currentOrcidIdRef, true);
+    }
+    throw err;
+  }
 
   if (parsed.needLogin && hasSavedSecret) {
     if (account?.type === 'orcid' && paper.platform === 'em') {
@@ -544,6 +666,7 @@ async function checkInHiddenWindow(tabId, paper, account, secret, settings, curr
     } else if (isOriginAllowed(snap.url)) {
       let [stdRes] = await chrome.scripting.executeScript({
         target: { tabId },
+        world: 'MAIN',
         func: fillStandardLoginForm,
         args: [secret.username, secret.password, true],
       });
@@ -557,12 +680,18 @@ async function checkInHiddenWindow(tabId, paper, account, secret, settings, curr
             await sleep(1500);
             [stdRes] = await chrome.scripting.executeScript({
               target: { tabId },
+              world: 'MAIN',
               func: fillStandardLoginForm,
               args: [secret.username, secret.password, true],
             });
           }
         } catch {}
       }
+      await appendLog(
+        paper.journal,
+        stdRes?.result?.filled ? `已自动填充并提交登录表单（clicked=${!!stdRes.result.clicked}）` : `未能定位登录表单（${snap.url}）`,
+        stdRes?.result?.filled ? 'info' : 'warn'
+      );
       await sleep(4500);
     }
     await waitForTabComplete(tabId, 20000).catch(() => {});
@@ -577,7 +706,7 @@ async function checkInHiddenWindow(tabId, paper, account, secret, settings, curr
   // Self-heal once if Springer Nature returned Not Found because an earlier author's session was still cached.
   if (parsed.notFound && !isRetry && account?.type === 'orcid' && hasSavedSecret) {
     currentOrcidIdRef.id = null;
-    await signOutPortalIfNeeded(tabId, paper.platform);
+    await signOutPortalIfNeeded(tabId, paper.platform, true);
     return checkInHiddenWindow(tabId, paper, account, secret, settings, currentOrcidIdRef, true);
   }
 
