@@ -290,3 +290,88 @@ test('manuscript ID, revision and Snapp internal identifiers',()=>{
   const snapp={...record,manuscriptId:'00000000-0000-0000-0000-000000000000'};
   assert.equal(findMatchingItem({...record,platform:'snapp'},[snapp]),snapp);
 });
+
+test('Snapp checks only the chosen paper, with no cross-account logout on server errors', async t => {
+  const {tabs, runtime, windows} = api;
+  const created = [], removed = [];
+  t.after(()=>{api.windows=windows;});
+  api.windows={getAll:async()=>[{id:41,focused:true}]};
+  const previous = local, send = runtime.sendMessage;
+  t.after(()=>{api.tabs=tabs; delete api.scripting; local=previous;runtime.sendMessage=send;});
+  local={};
+  await store.ensureSeeded();
+  const manuscriptId='ffffffff-1111-2222-3333-000000000000';
+  const checkUrl='https://submission.springernature.com/submission-details/'+manuscriptId;
+  const chosen=await store.addPaper({journal:'Test journal',checkUrl,manuscriptId,platform:'snapp',status:'With editor'});
+  const different=await store.addPaper({journal:'Separate journal',checkUrl:checkUrl.replace('ffffffff','00000000'),platform:'snapp',status:'Submitted'});
+  const before=structuredClone(local.mr_papers.find(p=>p.id===different.id));
+  const tab={id:94,status:'complete',url:'about:blank'};
+  let phase='unavailable', reads=0;
+  const visits=[];
+  api.tabs={
+    create:async options=>{created.push(options);return tab;}, get:async()=>tab, remove:async id=>{removed.push(id);},
+    update:async(id,{url})=>{visits.push(url);tab.url=url;return tab;},
+  };
+  api.scripting={executeScript:async({func,args})=>{
+    if(func.name==='snappPage'){
+      assert.deepEqual(args,['inspect']);
+      return [{result:phase}];
+    }
+    assert.equal(func.name,'extractFullHtmlSnapshot');
+    assert.equal(phase,'portal');
+    return [{result:{html:'fixture',url:checkUrl}}];
+  }};
+  runtime.sendMessage=async request=>{
+    assert.equal(request.platform,'snapp');
+    assert.equal(request.url,checkUrl);
+    reads++;
+    return {ok:true,result:{items:[{manuscriptId,status:'Peer review — invited 5 reviewer(s)'}]}};
+  };
+  const single=()=>request('run-check',{paperIds:[chosen.id]});
+  const fail=await single();
+  assert.equal(fail.result.failed,1);
+  const error=local.mr_papers.find(p=>p.id===chosen.id);
+  assert.match(error.lastCheckError,/Application Unavailable/);
+  assert.equal(error.status,'With editor');
+  assert.equal(reads,0);
+  phase='portal';
+  const done=await single();
+  assert.equal(done.result.ok,1);
+  const saved=local.mr_papers.find(p=>p.id===chosen.id);
+  assert.equal(saved.status,'Peer review — invited 5 reviewer(s)');
+  assert.equal(saved.stage,'review');
+  assert.equal(saved.lastCheckError,null);
+  assert.equal(reads,1);
+  assert.deepEqual(visits,[checkUrl,checkUrl]);
+  assert.equal(created.length,2);
+  for(const tabOptions of created)assert.deepEqual(tabOptions,{url:'about:blank',windowId:41,active:false});
+  assert.deepEqual(removed,[94,94]);
+  assert.deepEqual(local.mr_papers.find(p=>p.id===different.id),before);
+  assert.equal(local.mr_meta.lastFullCheckAt,null);
+});
+
+test('an EM folder can be read directly without opening another window or requesting unrelated folders',async t=>{
+  const prev=local, fetchOriginal=globalThis.fetch, parse=api.runtime.sendMessage;
+  t.after(()=>{local=prev;globalThis.fetch=fetchOriginal;api.runtime.sendMessage=parse;});
+  local={};await store.ensureSeeded();
+  const base='https://www.editorialmanager.com/demo/';
+  const selected=await store.addPaper({journal:'Sample',platform:'em',checkUrl:base+'default2.aspx',
+    manuscriptId:'SAMPLE-123',status:'With Editor'});
+  const urls=[];
+  globalThis.fetch=async url=>{
+    urls.push(url);
+    return {ok:true,status:200,url,text:async()=>'<main></main>'};
+  };
+  api.runtime.sendMessage=async req=>{
+    if(req.url===base+'default2.aspx')return {ok:true,result:{isMenu:true,folders:[
+      {label:'Submissions with a Decision (1)',url:base+'decisions.aspx'},
+      {label:'Submissions Being Processed (1)',url:base+'../other/page.aspx'},
+      {label:'Submissions Being Processed (1)',url:base+'active.aspx'},
+    ]}};
+    return {ok:true,result:{foundTable:true,items:[{manuscriptId:'SAMPLE-123',status:'Under Review'}]}};
+  };
+  const result=await request('run-check',{paperIds:[selected.id]});
+  assert.equal(result.result.silentOk,1);
+  assert.equal(local.mr_papers[0].status,'Under Review');
+  assert.deepEqual(urls,[base+'default2.aspx',base+'active.aspx']);
+});

@@ -889,6 +889,12 @@ document.getElementById('journalSearch').addEventListener('input', (e) => {
 
 function checkNote(paper) {
   const message = paper.lastCheckError || '';
+  if (paper.platform === 'snapp' && /ORCID 登录页未能加载/.test(message)) {
+    return '上次未识别 ORCID 登录页。重试时会先检查稿件页面，保留现有登录会话。';
+  }
+  if (paper.platform === 'em' && /登录未完成或触发人机验证/.test(message)) {
+    return '上次未完成期刊登录。重试时会等待内嵌的作者登录页加载。';
+  }
   if (paper.platform === 'wiley' && /登录未完成或触发人机验证/.test(message)) {
     return '上次未能完成 Wiley 登录。可重试查询，若官网要求验证邮箱或创建密码，请本人完成后再重试。';
   }

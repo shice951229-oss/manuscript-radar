@@ -12,7 +12,7 @@ if (dest === resolve(root)) throw new Error('Choose a separate destination.');
 const manifest = JSON.parse(await readFile(join(root, 'manifest.json'), 'utf8'));
 const files = [
   'LICENSE', 'background.js', 'content/autofill.js', 'content/em-login.js', 'lib/em-login.js', 'data/journals.js', 'data/presets.js',
-  'content/wiley.js', 'lib/wiley.js',
+  'content/wiley.js', 'lib/wiley.js', 'content/snapp.js', 'lib/snapp.js',
   'icons/16.png', 'icons/48.png', 'icons/128.png', 'lib/constants.js', 'lib/normalize.js',
   'lib/parsers.js', 'lib/parser-host.js', 'lib/snapshot.js', 'lib/store.js', 'lib/vault.js',
   'lib/webext.js', 'lib/releases.js', 'ui/updates.js', 'ui/dashboard.html', 'ui/dashboard.js', 'ui/popup.html', 'ui/popup.js', 'ui/styles.css',

@@ -1,5 +1,6 @@
-import { connectEmOrcid, emSite, loginLinkedEmRecord, orcidNumber, sameEmSite, trackEmChildren } from './lib/em-login.js';
+import { connectEmOrcid, emSite, loginEmAuthor, loginLinkedEmRecord, orcidNumber, sameEmSite, trackEmChildren } from './lib/em-login.js';
 import { webext } from './lib/webext.js';
+import { checkSnapp } from './lib/snapp.js';
 import { checkWiley, wileyOrigin } from './lib/wiley.js';
 import { createReleaseService, LATEST, RELEASE_ALARM } from './lib/releases.js';
 import { parseHtml } from './lib/parser-host.js';
@@ -11,8 +12,6 @@ import {
   fillOrcidLoginForm,
   fillStandardLoginForm,
   extractFullHtmlSnapshot,
-  clickOrcidAuthorizeButton,
-  clickSnappOrcidButton,
   clickScholarOneAuthorTab,
   clickEmFolderLink,
   getPageAuthState,
@@ -59,6 +58,7 @@ async function silentFetchHtml(url) {
     method: 'GET',
     credentials: 'include',
     redirect: 'follow',
+    signal: AbortSignal.timeout(15000),
   });
   const html = await resp.text();
   return { ok: resp.ok, status: resp.status, url: resp.url || url, html };
@@ -67,15 +67,37 @@ async function silentFetchHtml(url) {
 const EM_FOLDER_TARGET_RE = /Submissions Waiting for Author'?s Approval|Submissions Being Processed|Submissions Needing Revision|Submissions with a Decision|Revisions Being Processed|Submissions Sent Back to Author|Incomplete Submissions|New Submissions/i;
 const EM_LOGIN_FRAME_RE = /(?:^|\/|[?&])(login|logon|signin|sso|oauth|authenticate)\b|login\.ashx|id\.elsevier\.com|orcid\.org\/signin/i;
 
-async function fetchEmFoldersSilent(folders, site) {
-  const targets = folders.filter((f) => sameEmSite(f.url, site) && EM_FOLDER_TARGET_RE.test(f.label) && !/\(\s*0\s*\)\s*$/.test(f.label));
+function emFolders(folders, site) {
+  const seen = new Set();
+  const preferred = f => /^(?:Submissions|Revisions) Being Processed/i.test(f.label) ? 0 : 1;
+  return folders.filter(f => {
+    if (!sameEmSite(f.url, site) || !EM_FOLDER_TARGET_RE.test(f.label) || /\(\s*0\s*\)\s*$/.test(f.label) || seen.has(f.url)) return false;
+    seen.add(f.url);
+    return true;
+  }).sort((a,b) => preferred(a) - preferred(b));
+}
+
+function exactEmNumber(paper, items) {
+  const key = String(paper.manuscriptId || '').trim().toLowerCase();
+  return key && !key.startsWith('pending') && items.some(item => String(item.manuscriptId || '').trim().toLowerCase() === key);
+}
+
+async function fetchEmList(folder, site) {
+  if (!sameEmSite(folder.url, site)) return null;
+  const res = await silentFetchHtml(folder.url);
+  if (!res.ok || !sameEmSite(res.url, site)) return null;
+  return parseHtml('em', res.html, res.url);
+}
+
+async function fetchEmFoldersSilent(folders, site, paper) {
+  const targets = emFolders(folders, site);
   const collected = [];
   for (const folder of targets) {
-    const sub = await silentFetchHtml(folder.url);
-    if (!sub.ok || !sameEmSite(sub.url, site)) continue;
-    const subParsed = await parseHtml('em', sub.html, sub.url);
+    const subParsed = await fetchEmList(folder, site);
+    if (!subParsed) continue;
     if (subParsed.needLogin) return { needLogin: true, items: [] };
     collected.push(...(subParsed.items || []));
+    if (exactEmNumber(paper, collected)) break;
   }
   return { needLogin: false, items: collected };
 }
@@ -83,8 +105,8 @@ async function fetchEmFoldersSilent(folders, site) {
 /** Attempt 100% silent HTTP fetch (no tab/window created at all). Returns matched item or null if login/JS is needed. */
 async function trySilentFetch(paper) {
   if (!paper.checkUrl || !isOriginAllowed(paper.checkUrl)) return null;
-  // Wiley, ScholarOne, and Frontiers Review Forum are JS-rendered SPAs; skip straight to silent background worker tab.
-  if (paper.platform === 'wiley' || paper.platform === 'frontiers' || /manuscriptcentral\.com/i.test(paper.checkUrl)) return null;
+  // Snapp, Wiley, ScholarOne, and Frontiers Review Forum are JS-rendered SPAs; skip straight to silent background worker tab.
+  if (paper.platform === 'snapp' || paper.platform === 'wiley' || paper.platform === 'frontiers' || /manuscriptcentral\.com/i.test(paper.checkUrl)) return null;
 
   try {
     const res = await silentFetchHtml(paper.checkUrl);
@@ -116,7 +138,7 @@ async function trySilentFetch(paper) {
 
     // For EM Author Main Menu, silently fetch inner folder pages
     if (paper.platform === 'em' && parsed.isMenu && parsed.folders?.length) {
-      parsed = await fetchEmFoldersSilent(parsed.folders, site);
+      parsed = await fetchEmFoldersSilent(parsed.folders, site, paper);
     }
 
     if (parsed.needLogin || parsed.emptyShell) return null;
@@ -132,7 +154,7 @@ async function waitForTabComplete(tabId, timeoutMs = 20000) {
   while (Date.now() - start < timeoutMs) {
     const tab = await webext.tabs.get(tabId).catch(() => null);
     if (!tab) throw new Error('后台检查窗口已关闭');
-    if (tab.status === 'complete') return tab;
+    if (tab.status === 'complete' && !tab.pendingUrl) return tab;
     await sleep(400);
   }
   return webext.tabs.get(tabId).catch(() => null);
@@ -150,16 +172,6 @@ async function waitForEmReady(tabId, timeoutMs = 15000) {
   while (last.parsed.emptyShell && Date.now() - start < timeoutMs) {
     await sleep(800);
     last = await extractAndParse(tabId, 'em');
-  }
-  return last;
-}
-
-async function waitForSnappReady(tabId, timeoutMs = 18000) {
-  const start = Date.now();
-  let last = await extractAndParse(tabId, 'snapp');
-  while (last.parsed.emptyShell && Date.now() - start < timeoutMs) {
-    await sleep(900);
-    last = await extractAndParse(tabId, 'snapp');
   }
   return last;
 }
@@ -206,70 +218,6 @@ async function safeExtractTab(tabId) {
   }
 }
 
-const SN_AUTH_COOKIE_NAMES = ['idp_session', 'idp_session_http', 'idp_marker', 'csrf-token', 'idp_remember', 'session'];
-const SN_COOKIE_DOMAINS = ['springernature.com', 'nature.com', 'springer.com', 'biomedcentral.com'];
-
-async function clearSnAuthCookies() {
-  if (!webext.cookies?.remove) return { removed: 0, remaining: -1 };
-  let removed = 0;
-  let remaining = -1;
-  try {
-    // 1) Explicitly remove known Springer Nature auth/session cookies across all matching schemes & subdomains.
-    const explicitUrls = [
-      'https://idp.springernature.com/',
-      'http://idp.springernature.com/',
-      'https://springernature.com/',
-      'http://springernature.com/',
-      'https://submission.springernature.com/',
-      'https://idp-personal-authenticator.springernature.com/',
-      'https://idp-external-authenticator.springernature.com/',
-    ];
-    for (const name of SN_AUTH_COOKIE_NAMES) {
-      for (const url of explicitUrls) {
-        const r = await webext.cookies.remove({ url, name }).catch(() => null);
-        if (r) removed++;
-      }
-    }
-    // 2) Also remove any remaining cookies reported under SN domains (including partitioned cookies).
-    if (webext.cookies.getAll) {
-      for (const domain of SN_COOKIE_DOMAINS) {
-        const list = await webext.cookies.getAll({ domain }).catch(() => []);
-        for (const c of list) {
-          if (!/^(idp_|csrf|session|sn_auth|sn_sess|auth)/i.test(c.name)) continue;
-          const bare = String(c.domain || '').replace(/^\./, '').toLowerCase();
-          const path = c.path || '/';
-          for (const proto of ['https', 'http']) {
-            const details = { url: `${proto}://${bare}${path}`, name: c.name, storeId: c.storeId };
-            if (c.partitionKey) details.partitionKey = c.partitionKey;
-            const r = await webext.cookies.remove(details).catch(() => null);
-            if (r) {
-              removed++;
-              break;
-            }
-          }
-        }
-      }
-      const left = await webext.cookies.getAll({ domain: 'springernature.com' }).catch(() => []);
-      remaining = left.filter((c) => SN_AUTH_COOKIE_NAMES.includes(c.name)).length;
-    }
-  } catch (err) {
-    await appendLog('Springer Nature', `Cookie 清理异常：${err?.message || String(err)}`, 'warn');
-  }
-  return { removed, remaining };
-}
-
-async function signOutPortalIfNeeded(tabId, platform, forceClearCookies = false) {
-  if (platform === 'snapp' && forceClearCookies) {
-    const res = await clearSnAuthCookies();
-    await appendLog(
-      'Springer Nature',
-      `切换会话清理 SN 认证 Cookie：removed=${res.removed}, remaining=${res.remaining}`,
-      res.remaining > 0 ? 'warn' : 'info'
-    );
-    await sleep(400);
-  }
-}
-
 async function waitForOrcidPage(tabId, { afterSubmit = false } = {}) {
   const start = Date.now();
   let formSeenAt = 0;
@@ -277,12 +225,13 @@ async function waitForOrcidPage(tabId, { afterSubmit = false } = {}) {
     await sleep(550);
     const tab = await webext.tabs.get(tabId).catch(() => null);
     if (!tab) throw new Error('ORCID 验证标签页已关闭。');
-    if (!isOrcidUrl(tab.url)) continue;
+    if (tab.pendingUrl || tab.status === 'loading' || !isOrcidUrl(tab.url)) continue;
     const [probe] = await webext.scripting.executeScript({
       target: { tabId }, func: getPageAuthState,
     }).catch(() => []);
     const info = probe?.result;
     if (!info) continue;
+    if (info.hasAuthorizeBtn) throw new Error('ORCID 需要你确认新的授权，请到官网确认后重试。');
     if (info.hasOrcidInvalid) throw new Error('ORCID 提示登录信息不正确，请核对保存的账号。已停止自动尝试。');
     if (info.hasChallenge) throw new Error('ORCID 需要本人完成二次验证，请在官网完成后重试。');
     if (info.isSignedIn) {
@@ -296,16 +245,18 @@ async function waitForOrcidPage(tabId, { afterSubmit = false } = {}) {
       if (Date.now() - formSeenAt > 900) return info;
     } else formSeenAt = 0;
   }
-  throw new Error(afterSubmit ? 'ORCID 尚未确认登录，未重复尝试。请稍后重试。' : 'ORCID 登录页未能加载，请检查网络后重试。');
+  throw new Error(afterSubmit ? 'ORCID 尚未确认登录，未重复尝试。请稍后重试。' : 'ORCID 未显示可识别的登录表单或账号选择页，请稍后重试。');
 }
 
 async function ensureOrcidSession(tabId, account, secret, settings) {
-  if (!secret?.username || !secret?.password) throw new Error('绑定账号尚未保存 ORCID 登录信息。');
-  const expected = orcidNumber(account?.orcidId) || orcidNumber(secret.username);
+  const expected = orcidNumber(account?.orcidId) || orcidNumber(secret?.username);
+  if (account?.orcidId && !orcidNumber(account.orcidId)) throw new Error('绑定账号的 ORCID iD 格式不正确。');
   await webext.tabs.update(tabId, { url: 'https://orcid.org/signin' });
   let state = await waitForOrcidPage(tabId);
+  if (state.isSignedIn && expected && expected === state.detectedOrcidId) return;
+  if (!secret?.username || !secret?.password) throw new Error('绑定账号尚未保存 ORCID 登录信息。');
   if (state.isSignedIn) {
-    if (expected && expected === state.detectedOrcidId) return;
+    if (!state.detectedOrcidId || !expected) throw new Error('无法唯一核对当前 ORCID 身份，未切换账号。请核对绑定的 ORCID iD。');
     // Use the normal sign-out path for an actual account switch. Never
     // clear the browser's ORCID cookie store or unrelated sessions.
     await webext.tabs.update(tabId, { url: 'https://orcid.org/signout' });
@@ -325,7 +276,7 @@ async function ensureOrcidSession(tabId, account, secret, settings) {
   });
   if (!fill?.result?.clicked) throw new Error('ORCID 登录表单未就绪，未重复尝试。');
   const active = await waitForOrcidPage(tabId, { afterSubmit: true });
-  if (expected && active.detectedOrcidId && expected !== active.detectedOrcidId) {
+  if (expected && expected !== active.detectedOrcidId) {
     throw new Error('当前 ORCID 身份与绑定账号不符，未更新稿件。');
   }
   await sleep(Math.max(400, Math.min(Number(settings.orcidSwitchDelayMs) || 2000, 10000)));
@@ -364,106 +315,38 @@ async function waitForEmResult(tabId, paperUrl, expectedId, linked = false) {
 }
 
 
-async function completeOrcidOauthInTab(oauthTabId, secret, timeoutMs = 22000) {
-  const start = Date.now();
-  let authorizedOnce = false;
-  let signedInOnce = false;
-
-  while (Date.now() - start < timeoutMs) {
-    await sleep(900);
-    const tab = await webext.tabs.get(oauthTabId).catch(() => null);
-    if (!tab) return { closed: true };
-    const u = tab.url || '';
-
-    if (isOrcidUrl(u)) {
-      const [stRes] = await webext.scripting.executeScript({
-        target: { tabId: oauthTabId },
-        func: getPageAuthState,
-      }).catch(() => []);
-      const st = stRes?.result;
-      if (st?.hasOrcidInvalid) {
-        throw new Error('ORCID OAuth 提示账号或密码不正确');
-      }
-      if (st?.hasChallenge) {
-        throw new Error('ORCID 授权触发了两步验证或人机验证，请手动登录一次');
-      }
-      if (/\/signin\b/i.test(u) && st?.hasOrcidForm && !signedInOnce && secret?.username && secret?.password) {
-        await webext.scripting.executeScript({
-          target: { tabId: oauthTabId },
-          func: fillOrcidLoginForm,
-          args: [secret.username, secret.password],
-        }).catch(() => {});
-        signedInOnce = true;
-        await sleep(1500);
-      } else if (/\/oauth\/authorize/i.test(u) && !authorizedOnce) {
-        const [aRes] = await webext.scripting.executeScript({
-          target: { tabId: oauthTabId },
-          func: clickOrcidAuthorizeButton,
-        }).catch(() => []);
-        if (aRes?.result?.clicked) authorizedOnce = true;
-      }
-      continue;
-    }
-
-    if (u.includes('submission.springernature.com')) {
-      return { closed: false, redirectedToSn: true };
-    }
-
-  }
-  return { closed: false, timeout: true };
-}
-
-async function checkInHiddenWindow(tabId, paper, account, secret, settings, currentOrcidIdRef, isRetry = false) {
+async function checkInHiddenWindow(tabId, paper, account, settings, session) {
   const url = paper.checkUrl;
-  if (!url || !isOriginAllowed(url)) {
-    throw new Error(`未授权或不支持的网址：${url || '空'}`);
-  }
-
-  const hasSavedSecret = !!(secret?.username && secret?.password);
-  const switchingOrcid = account?.type === 'orcid' && hasSavedSecret && currentOrcidIdRef.id !== account.id;
-  if (switchingOrcid && !['em', 'snapp'].includes(paper.platform)) {
+  if (!url || !isOriginAllowed(url)) throw new Error('未授权或不支持的投稿网址。');
+  const currentOrcidIdRef = session.current;
+  const emSiteKey = paper.platform === 'em' ? emSite(url) : null;
+  if (paper.platform === 'em' && !emSiteKey) throw new Error('无法识别目标期刊的 Editorial Manager 网址。');
+  if (account?.type === 'orcid' && paper.platform !== 'em') {
     throw new Error('该平台请使用浏览器手动登录，未切换 ORCID 会话。');
   }
-
-  const emOrcid = paper.platform === 'em' && account?.type === 'orcid' && hasSavedSecret;
-  if (paper.platform === 'em' && !emSite(url)) throw new Error('无法识别目标期刊的 Editorial Manager 网址。');
-  if (switchingOrcid && !emOrcid) {
-    // For Springer Nature, clear paired SSO cookies cleanly so stale sessions never trigger Not Found or /logout 404.
-    await signOutPortalIfNeeded(tabId, paper.platform, paper.platform === 'snapp');
-    await ensureOrcidSession(tabId, account, secret, settings);
-    currentOrcidIdRef.id = account.id;
-  }
-
   await webext.tabs.update(tabId, { url });
   await waitForTabComplete(tabId, 20000);
   await sleep(1800);
-
-  let snap;
-  let parsed;
-  try {
-    ({ snap, parsed } = paper.platform === 'em'
-      ? await waitForEmReady(tabId)
-      : paper.platform === 'snapp'
-        ? await waitForSnappReady(tabId)
-        : paper.platform === 'frontiers'
-          ? await waitForTableItems(tabId, paper.platform, 12000)
-          : await extractAndParse(tabId, paper.platform));
-  } catch (err) {
-    // Self-heal once if Springer Nature hit ERR_TOO_MANY_REDIRECTS due to leftover/corrupt cookies.
-    if (err?.isErrorPage && !isRetry && hasSavedSecret && account?.type === 'orcid' && paper.platform === 'snapp') {
-      await clearSnAuthCookies();
-      await sleep(700);
-      currentOrcidIdRef.id = null;
-      return checkInHiddenWindow(tabId, paper, account, secret, settings, currentOrcidIdRef, true);
-    }
-    throw err;
-  }
-
-  if (paper.platform === 'em' && !sameEmSite(snap.url, emSite(url))) {
+  let {snap, parsed} = paper.platform === 'em' ? await waitForEmReady(tabId)
+    : paper.platform === 'frontiers' ? await waitForTableItems(tabId, paper.platform, 12000)
+    : await extractAndParse(tabId, paper.platform);
+  if (emSiteKey && !sameEmSite(snap.url, emSiteKey)) {
     throw new Error('已跳转到其他期刊或站点，未填写账号或更新稿件。');
   }
-
-  if (emOrcid && (parsed.needLogin || parsed.emptyShell)) {
+  const emAuthor = emSiteKey && account?.type === 'em';
+  const needsLogin = parsed.needLogin || parsed.emptyShell;
+  const secret = !emAuthor && account && needsLogin ? await getAccountSecret(account.id) : null;
+  const hasSavedSecret = !!(secret?.username && secret?.password);
+  const emOrcid = emSiteKey && account?.type === 'orcid' && hasSavedSecret;
+  if (emSiteKey && parsed.challenge) throw new Error('期刊要求本人完成验证，请在官网完成后重试。');
+  if (emAuthor && needsLogin) {
+    ({snap, parsed} = await loginEmAuthor({
+      api:webext, tabId, paper, account, attempts:session.em, getSecret:getAccountSecret,
+      readResult: id => waitForEmReady(id, 15000),
+    }));
+    if (!sameEmSite(snap.url, emSiteKey)) throw new Error('登录后已离开目标期刊，已停止核对。');
+    if (parsed.needLogin) throw new Error('期刊尚未确认作者登录，未重复提交。请在投稿页确认。');
+  } else if (emOrcid && needsLogin) {
     const expectedId = account.orcidId || orcidNumber(secret.username);
     ({ snap, parsed } = await connectEmOrcid({
       api: webext, tabId, paperUrl: url, expectedId,
@@ -476,57 +359,13 @@ async function checkInHiddenWindow(tabId, paper, account, secret, settings, curr
       readResult: (id, linked) => waitForEmResult(id, url, expectedId, linked),
     }));
   } else if (parsed.needLogin && hasSavedSecret) {
-    if (account?.type === 'orcid' && paper.platform === 'snapp' && isOriginAllowed(snap.url) && new URL(snap.url).hostname.endsWith('.springernature.com')) {
-      const [snBtn] = await webext.scripting.executeScript({
-        target: { tabId },
-        func: clickSnappOrcidButton,
-      }).catch(() => []);
-      if (snBtn?.result?.clicked) {
-        await sleep(2500);
-        await waitForTabComplete(tabId, 20000).catch(() => {});
-        await completeOrcidOauthInTab(tabId, secret, 20000).catch(() => {});
-        await sleep(2000);
-        // Wait for redirect back to submission.springernature.com
-        const backStart = Date.now();
-        while (Date.now() - backStart < 15000) {
-          const t = await webext.tabs.get(tabId).catch(() => null);
-          if (t?.url && t.url.includes('submission.springernature.com')) break;
-          await sleep(700);
-        }
-      } else {
-        throw new Error('页面未提供 ORCID 登录入口。请在投稿页手动登录，密码未填入第三方表单。');
-      }
-    } else if (account?.type === 'orcid' && isOrcidUrl(snap.url)) {
-      await webext.scripting.executeScript({
-        target: { tabId },
-        func: fillOrcidLoginForm,
-        args: [secret.username, secret.password],
-      });
-      await sleep(4500);
-    } else if (allowsPlatformLogin(account?.type, url, snap.url)) {
-      let [stdRes] = await webext.scripting.executeScript({
+    if (!emSiteKey && allowsPlatformLogin(account?.type, url, snap.url)) {
+      const [stdRes] = await webext.scripting.executeScript({
         target: { tabId },
         world: 'MAIN',
         func: fillStandardLoginForm,
         args: [secret.username, secret.password, true, new URL(snap.url).origin],
       });
-      // For EM portals that land on mainpage.html instead of login.ashx, jump directly to login.ashx and retry.
-      if (!stdRes?.result?.filled && paper.platform === 'em') {
-        try {
-          const loginAshxUrl = new URL('login.ashx', url).href;
-          if (isOriginAllowed(loginAshxUrl)) {
-            await webext.tabs.update(tabId, { url: loginAshxUrl });
-            await waitForTabComplete(tabId, 20000).catch(() => {});
-            await sleep(1500);
-            [stdRes] = await webext.scripting.executeScript({
-              target: { tabId },
-              world: 'MAIN',
-              func: fillStandardLoginForm,
-              args: [secret.username, secret.password, true, new URL(loginAshxUrl).origin],
-            });
-          }
-        } catch {}
-      }
       await appendLog(
         paper.journal,
         stdRes?.result?.filled ? '已填写登录表单' : '未能定位匹配的登录表单',
@@ -538,18 +377,7 @@ async function checkInHiddenWindow(tabId, paper, account, secret, settings, curr
     }
     await waitForTabComplete(tabId, 20000).catch(() => {});
     await sleep(2000);
-    ({ snap, parsed } = paper.platform === 'em'
-      ? await waitForEmReady(tabId, 15000)
-      : paper.platform === 'snapp'
-        ? await waitForSnappReady(tabId, 18000)
-        : await waitForTableItems(tabId, paper.platform, 12000));
-  }
-
-  // Self-heal once if Springer Nature returned Not Found because an earlier author's session was still cached.
-  if (parsed.notFound && !isRetry && account?.type === 'orcid' && hasSavedSecret) {
-    currentOrcidIdRef.id = null;
-    await signOutPortalIfNeeded(tabId, paper.platform, true);
-    return checkInHiddenWindow(tabId, paper, account, secret, settings, currentOrcidIdRef, true);
+    ({ snap, parsed } = await waitForTableItems(tabId, paper.platform, 12000));
   }
 
   // If an EM submission table loaded with 0 rows, also try AuthorMainMenu.aspx once to scan all non-empty folders.
@@ -570,11 +398,19 @@ async function checkInHiddenWindow(tabId, paper, account, secret, settings, curr
 
   if (paper.platform === 'em' && parsed.isMenu && parsed.folders?.length) {
     const site = emSite(url);
-    const targets = parsed.folders.filter((f) => sameEmSite(f.url, site) && EM_FOLDER_TARGET_RE.test(f.label) && !/\(\s*0\s*\)\s*$/.test(f.label));
-    const folderSummary = parsed.folders.map((f) => f.label).join(' | ');
+    const targets = emFolders(parsed.folders, site);
     const collected = [];
     const folderLogs = [];
     for (const folder of targets) {
+      // Opening an EM folder as a top-level page can spawn a second
+      // interactive author window. Try its same-journal list in place first.
+      const list = await fetchEmList(folder, site).catch(() => null);
+      if (!list?.needLogin && list?.foundTable && list.items?.length) {
+        collected.push(...list.items);
+        folderLogs.push(folder.label + ' · ' + list.items.length + ' 条');
+        if (exactEmNumber(paper, collected)) break;
+        continue;
+      }
       await webext.tabs.update(tabId, { url: folder.url });
       await waitForTabComplete(tabId, 18000).catch(() => {});
       await sleep(1600);
@@ -606,10 +442,11 @@ async function checkInHiddenWindow(tabId, paper, account, secret, settings, curr
       if (!sameEmSite(subSnap.url, site) || subParsed.needLogin) throw new Error('作者目录会话已失效，请重试查询。');
       folderLogs.push(folder.label + ' · ' + (subParsed.items || []).length + ' 条');
       collected.push(...(subParsed.items || []));
+      if (exactEmNumber(paper, collected)) break;
     }
     await appendLog(
       paper.journal,
-      `EM 目录扫描：[${folderSummary}] → 抓到 ${collected.length} 条；${folderLogs.join(' ; ')}`,
+      `EM 已读取 ${folderLogs.length} 个作者目录，共 ${collected.length} 条记录。`,
       collected.length ? 'info' : 'warn'
     );
     if (!parsed.needLogin) {
@@ -617,7 +454,7 @@ async function checkInHiddenWindow(tabId, paper, account, secret, settings, curr
         needLogin: false,
         foundTable: true,
         items: collected,
-        folderCount: targets.length,
+        folderCount: folderLogs.length,
         debug: folderLogs[0] || '',
       };
     }
@@ -740,29 +577,19 @@ async function applyMatchResult(paper, match, settings, mode) {
   return res;
 }
 
-/** Create a non-intrusive background worker tab (never pops a visible popup window over the user's screen). */
+// A pinned tab may be discarded instead of closed by ego lite. Use a
+// regular inactive tab, and remove only the tab created by this request.
 async function createSilentWorker() {
-  // Prefer an inactive pinned background tab in an existing normal browser window:
-  // zero popup window flash, zero focus steal, auto-closed immediately in finally.
-  try {
-    const wins = await webext.windows.getAll({ windowTypes: ['normal'] });
-    const hostWin = wins.find((w) => w.focused) || wins[0];
-    if (hostWin?.id) {
-      const tab = await webext.tabs.create({
-        url: 'about:blank',
-        windowId: hostWin.id,
-        active: false,
-        pinned: true,
-      });
-      if (tab?.id) return { tabId: tab.id, ownedWinId: null };
-    }
-  } catch {}
-
-  // Some WebKit hosts do not support pinned tabs or minimized windows.
-  try {
-    const tab = await webext.tabs.create({ url: 'about:blank', active: false });
-    if (tab?.id != null) return { tabId: tab.id, ownedWinId: null };
-  } catch {}
+  let wins = [];
+  try { wins = await webext.windows?.getAll?.({windowTypes:['normal']}) || []; }
+  catch { /* fall back to the current window */ }
+  const host = wins.find(w => w.focused) || wins[0];
+  for (const options of (host?.id != null ? [{windowId:host.id}, {}] : [{}])) {
+    try {
+      const tab = await webext.tabs.create({url:'about:blank',active:false,...options});
+      if (tab?.id != null) return {tabId:tab.id, ownedWinId:null};
+    } catch { /* a host with no window may only support creating a popup */ }
+  }
   if (!webext.windows?.create) throw new Error('浏览器无法创建后台标签页');
 
   // Fallback only when no normal browser window exists (e.g. headless background alarm)
@@ -839,7 +666,7 @@ async function runCheckQueue(paperIds = null, scheduled = false) {
       }
     }
 
-    // Pass 2: Silent background pinned tab (never pops a popup window over the user's screen)
+    // Pass 2: a temporary inactive tab for login and JavaScript-rendered pages.
     if (needWindow.length > 0) {
       try {
         const worker = await createSilentWorker();
@@ -856,7 +683,7 @@ async function runCheckQueue(paperIds = null, scheduled = false) {
         }
       }
 
-      const currentOrcidIdRef = { id: null };
+      const session = { current:{id:null}, em:new Set(), snapp:new Set() };
       const wileyAttempts = new Set();
 
       if (hiddenTabId) {
@@ -868,7 +695,7 @@ async function runCheckQueue(paperIds = null, scheduled = false) {
               const worker = await createSilentWorker();
               ownedWinId = worker.ownedWinId;
               hiddenTabId = worker.tabId;
-              currentOrcidIdRef.id = null;
+              session.current.id = null;
               if (!hiddenTabId) throw new Error('未能重建后台静默标签页');
             } catch (reErr) {
               const msg = `后台标签页已关闭且重建失败：${reErr?.message || String(reErr)}`;
@@ -892,16 +719,30 @@ async function runCheckQueue(paperIds = null, scheduled = false) {
                 api:webext, tabId:hiddenTabId, paper, account, getSecret:getAccountSecret,
                 allowLogin:!scheduled, attempts:wileyAttempts,
               });
+            } else if (paper.platform === 'snapp') {
+              match = await checkSnapp({
+                api:webext, tabId:hiddenTabId, paper, account, allowLogin:!scheduled, attempts:session.snapp,
+                readPortal: id => extractAndParse(id, 'snapp'),
+                ensureSession: async () => {
+                  const secret = await getAccountSecret(account.id);
+                  const expected = orcidNumber(account.orcidId) || orcidNumber(secret?.username);
+                  if (session.current.id !== account.id || !expected) {
+                    session.current.id = null;
+                    await ensureOrcidSession(hiddenTabId, account, secret, settings);
+                    session.current.id = account.id;
+                  }
+                  return expected;
+                },
+              });
             } else {
-              const secret = account ? await getAccountSecret(account.id) : null;
-              match = await checkInHiddenWindow(hiddenTabId, paper, account, secret, settings, currentOrcidIdRef);
+              match = await checkInHiddenWindow(hiddenTabId, paper, account, settings, session);
             }
             const res = await applyMatchResult(paper, match, settings, 'bg-tab');
             results.ok++;
             if (res.changed) results.changed++;
-            await appendLog(paper.journal, `后台静默登录成功：${match.status}${res.changed ? '（有变化！）' : ''}`, res.changed ? 'ok' : 'info');
+            await appendLog(paper.journal, `后台核对成功：${match.status}${res.changed ? '（有变化！）' : ''}`, res.changed ? 'ok' : 'info');
           } catch (err) {
-            currentOrcidIdRef.id = null;
+            session.current.id = null;
             results.failed++;
             const msg = err?.message || String(err);
             results.errors.push({ paperId: paper.id, journal: paper.journal, error: msg });

@@ -153,3 +153,88 @@ export function readEmCallback(site) {
   }
   return null;
 }
+
+// A journal's login.ashx form lives inside the original journal shell.
+// Inspect, reveal and submit are separate operations. Never return field data.
+export function emAuthorPage(site, action = 'inspect', username, password) {
+  function local(raw) {
+    try {
+      const u = new URL(raw);
+      return u.origin === site.origin && u.protocol === 'https:' && !u.username && !u.password &&
+        !u.port && u.hostname.endsWith('.editorialmanager.com') && u.pathname.split('/')[1]?.toLowerCase() === site.code;
+    } catch { return false; }
+  }
+  const login = raw => local(raw) && /^\/[^/]+\/login\.(ashx|aspx|asp)$/i.test(new URL(raw).pathname);
+  const visible = e => !!e?.getClientRects().length && e.ownerDocument.defaultView.getComputedStyle(e).visibility !== 'hidden';
+  if (!local(location.href)) return 'foreign';
+  const docs = [];
+  function collect(doc, depth) {
+    if (!doc || depth > 5 || !local(doc.location.href)) return;
+    docs.push(doc);
+    for (const child of doc.querySelectorAll('iframe, frame')) {
+      if (!visible(child)) continue;
+      try { collect(child.contentDocument, depth + 1); } catch { /* never read a foreign frame */ }
+    }
+  }
+  collect(document, 0);
+  let nav, disclosure, formVisible = false;
+  const choices = [];
+  for (const d of docs) {
+    const body = (d.body?.innerText || '').replace(/\s+/g, ' ');
+    if (/verify (?:that )?you are (?:a )?human|(?:enter|type|provide) (?:the |your |a )?(?:verification|authentication|security|one.time) code|complete (?:the )?(?:re)?captcha|请输入验证码|人机验证/i.test(body) ||
+        [...d.querySelectorAll('input[autocomplete="one-time-code"],input[name="verificationCode" i],iframe[title*="challenge" i]')].some(visible)) return 'challenge';
+    if (/invalid (?:user ?name|password|login)|(?:user ?name|password).{0,60}(?:incorrect|not valid|not recognized|does not match)|login (?:failed|unsuccessful)|account (?:has been |is )?locked|登录失败|密码错误/i.test(body)) return 'rejected';
+    if (/you (?:must|need to) (?:change|reset|update) your password|your password has expired|请重置密码/i.test(body)) return 'reset';
+    if (/Submissions (?:Being Processed|Needing Revision|with a Decision|Waiting for Author)|Manuscript Number.{0,120}Current Status/i.test(body)) return 'records';
+    if (d.readyState === 'loading') continue;
+    const link = d.querySelector('a#Login,a[name="Login" i],a[target="content" i][href*="login." i]');
+    if (visible(link) && login(link.href) && /^(?:content|_self|_top|_parent|)$/i.test(link.target)) nav ||= link;
+    for (const f of d.forms) {
+      if (!login(d.location.href) && !/^loginForm$/i.test(f.name || f.id)) continue;
+      formVisible = true;
+      const details = f.querySelector('details:not([open]) summary');
+      if (visible(details) && /username|traditional login|用户名/i.test(details.innerText)) disclosure ||= details;
+      const users = [...f.querySelectorAll('input[name="username" i],input#username,input[name="userid" i],input[name="email" i]')].filter(visible);
+      const passwords = [...f.querySelectorAll('input[type="password"]')].filter(visible);
+      const authors = [...f.querySelectorAll('input[name="authorLogin" i],button[name="authorLogin" i]')].filter(visible);
+      if (!users.length || !passwords.length || !authors.length) continue;
+      if (users.length !== 1 || passwords.length !== 1 || authors.length !== 1) return 'ambiguous';
+      const [user] = users, [pass] = passwords, [button] = authors;
+      if ([user, pass, button].some(e => e.form !== f) || user === pass || !/^(?:email|text)$/i.test(user.type)) return 'unsafe';
+      const journal = f.querySelector('select[name="loginJournalCode" i], input[name="loginJournalCode" i]');
+      if (journal?.value && journal.value.toLowerCase() !== site.code) return 'foreign';
+      if (!login(f.action) || f.method.toLowerCase() !== 'post' || !/^(?:_self|_parent|_top|content|)$/i.test(f.target) ||
+          (button.hasAttribute('formaction') && !login(button.formAction)) ||
+          (button.hasAttribute('formmethod') && button.formMethod.toLowerCase() !== 'post') ||
+          (button.hasAttribute('formtarget') && !/^(?:_self|_parent|_top|content|)$/i.test(button.formTarget))) return 'unsafe';
+      if (user.disabled || pass.disabled || user.readOnly || pass.readOnly || button.disabled) return 'loading';
+      choices.push({user, pass, button});
+    }
+  }
+  if (choices.length > 1) return 'ambiguous';
+  if (choices.length === 1) {
+    if (action !== 'submit') return 'ready';
+    if (!username || !password) return 'missing';
+    const { user, pass, button } = choices[0];
+    for (const [input, value] of [[user, username], [pass, password]]) {
+      const view = input.ownerDocument.defaultView;
+      const setter = Object.getOwnPropertyDescriptor(view.HTMLInputElement.prototype, 'value')?.set;
+      if (!setter) return 'blocked';
+      input.focus();
+      setter.call(input, value);
+      for (const type of ['input', 'change']) input.dispatchEvent(new view.Event(type, { bubbles:true }));
+      input.blur();
+    }
+    if (button.disabled || !button.isConnected || !visible(button) || !login(button.form?.action) ||
+        user.value !== username || pass.value !== password) return 'blocked';
+    button.click();
+    return 'submitted';
+  }
+  if (action === 'submit') return 'stale';
+  const next = disclosure ? 'expand' : !formVisible && nav ? 'reveal' : null;
+  if (next && action === next) {
+    (disclosure || nav).click();
+    return 'opening';
+  }
+  return next || (formVisible ? 'no-author' : 'loading');
+}

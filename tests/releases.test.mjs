@@ -201,3 +201,13 @@ test('WebKit without notification support and disabled alarms still shows the ba
   const result = await run('auto');
   assert.ok(result.newer && result.show && !result.issue);
 });
+
+test('a local maintenance build does not prompt a downgrade or hide the next official version',()=>{
+  const old=releaseView(parseRelease(fixture('v1.2.29')),'1.2.29.1');
+  assert.equal(old.show,false);
+  assert.equal(packageLink(old,'ego-lite'),null);
+  const next=releaseView(parseRelease(fixture('v1.2.30')),'1.2.29.1');
+  assert.equal(next.show,true);
+  assert.ok(packageLink(next,'Windows')?.endsWith('Windows-v1.2.30.zip'));
+  assert.ok(packageLink(next,'ego-lite')?.endsWith('ego-lite-v1.2.30.zip'));
+});

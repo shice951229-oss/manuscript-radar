@@ -51,51 +51,51 @@ export function fillOrcidLoginForm(username, password) {
   return { filled: true, clicked: true };
 }
 
-export function clickOrcidAuthorizeButton() {
-  if (location.origin !== 'https://orcid.org') return { clicked: false };
-  const btn = document.querySelector('#authorize-button, button[name="authorize"]')
-    || Array.from(document.querySelectorAll('button, input[type="submit"]')).find((el) =>
-      /\bauthorize(?:\s+access)?\b/i.test((el.textContent || el.value || '').trim())
-    );
-  if (!btn) return { clicked: false };
-  btn.click();
-  return { clicked: true };
-}
-
-export function clickSnappOrcidButton() {
-  const candidates = Array.from(document.querySelectorAll('a, button'));
-  const btn = candidates.find((el) => {
-    const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
-    const href = el.getAttribute?.('href') || '';
-    return /continue with orcid|log\s*in with orcid|sign\s*in with orcid/i.test(text)
-      || (/\borcid\b/i.test(href) && !/what-is|about|support|help|more about/i.test(text));
-  });
-  if (!btn) return { clicked: false };
-  btn.click();
-  return { clicked: true, text: (btn.textContent || '').trim().slice(0, 60) };
-}
-
-export function getPageAuthState() {
+// ORCID may render a "Continue as … / Not …?" account chooser at /signin.
+// Only use the ID from the actual account link, never a name or example ID.
+export function getPageAuthState(action = 'inspect', expectedId = '') {
   if (location.origin !== 'https://orcid.org') return null;
   const text = (document.body?.innerText || '').replace(/\s+/g, ' ').trim();
+  const visible = el => !!el?.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
   const idPattern = /\b(\d{4}-\d{4}-\d{4}-\d{3}[0-9X])\b/i;
-  const id = location.pathname.match(idPattern) ||
-    document.querySelector('#orcid-id, .orcid-id, [data-testid="orcid-id"]')?.textContent?.match(idPattern) ||
-    text.match(idPattern);
-  const visible = el => !!el && !!el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
-  const signedIn = /^\/(?:my-orcid|account)(?:\/|$)/i.test(location.pathname)
-    || (!!id && /sign out|退出登录|注销登录/i.test(text));
-  return {
-    isSignedIn: signedIn,
+  const root = document.querySelector('main') || document;
+  const controls = [...root.querySelectorAll('button')].filter(visible);
+  const continuations = controls.filter(b => /^(?:continue as\b|以.{1,80}(?:身份|继续)|继续使用)/i.test(b.innerText.trim()));
+  const chooser = /you are (?:currently |already )?signed in|you(?:'re| are) (?:currently )?logged in|您(?:当前|现在|已经|已).*登录|你(?:当前|现在|已经|已).*登录/i.test(text)
+    && continuations.length > 0 && /^\/(?:signin|oauth\/authorize)\/?$/i.test(location.pathname);
+  const ids = new Set();
+  for (const el of document.querySelectorAll('#orcid-id, .orcid-id, [data-testid="orcid-id"], a[href]')) {
+    if (!visible(el)) continue;
+    const value = el.textContent?.match(idPattern)?.[1]?.toUpperCase();
+    if (!value) continue;
+    if (el.tagName === 'A') {
+      const url = new URL(el.href, location.href);
+      if (url.origin !== location.origin || url.pathname.replace(/\/$/, '').toUpperCase() !== '/' + value) continue;
+      if (chooser && !root.contains(el)) continue;
+    }
+    ids.add(value);
+  }
+  const hasOrcidForm = visible(document.querySelector('input[formcontrolname="username"], input[name="username"], input[type="email"]')) &&
+    visible(document.querySelector('input[type="password"],input[formcontrolname="password"]'));
+  const signedIn = chooser || /^\/(?:my-orcid|account)(?:\/|$)/i.test(location.pathname)
+    || (!hasOrcidForm && ids.size === 1 && /sign out|退出登录|注销登录/i.test(text));
+  const state = {
+    isSignedIn: signedIn, chooser, hasOrcidForm,
     hasOrcidInvalid: /invalid sign in details|wrong password|email or orcid id.{0,60}not recognized|密码错误|登录信息无效/i.test(text),
     hasChallenge: visible(document.querySelector('input[autocomplete="one-time-code"], input[name="verificationCode"]'))
       || /verify you are human|enter (?:your |the )?(?:verification|authentication|two.factor|one.time) code|complete (?:the )?(?:captcha|recaptcha)|请输入验证码|完成人机验证/i.test(text)
       || /^\/(?:two-factor|two-step|2fa|mfa)\b/i.test(location.pathname),
-    hasAuthorizeBtn: visible(document.querySelector('#authorize-button, button[name="authorize"]')),
-    hasOrcidForm: visible(document.querySelector('input[formcontrolname="username"], input[name="username"], input[type="email"]')) &&
-      visible(document.querySelector('input[type="password"],input[formcontrolname="password"]')),
-    detectedOrcidId: signedIn && id ? id[1].toUpperCase() : '',
+    hasAuthorizeBtn: visible(document.querySelector('#authorize-button, button[name="authorize"]')) ||
+      controls.some(b => /^(?:authorize(?: access)?|授权|允许访问)$/i.test(b.innerText.trim())),
+    detectedOrcidId: signedIn && ids.size === 1 ? [...ids][0] : '',
   };
+  if (action === 'continue') {
+    if (!chooser || !expectedId || state.detectedOrcidId !== expectedId || continuations.length !== 1 ||
+        state.hasChallenge || state.hasAuthorizeBtn || hasOrcidForm || continuations[0].disabled) return {clicked:false};
+    continuations[0].click();
+    return {clicked:true};
+  }
+  return state;
 }
 
 export function fillStandardLoginForm(username, password, preferAuthorBtn, expectedOrigin) {

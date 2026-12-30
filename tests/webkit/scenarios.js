@@ -195,6 +195,15 @@ async function verifyExtension() {
    test(parseSnapshot('em','<a href="login.ashx">Login</a><iframe src="mainpage.html"></iframe>','https://www.editorialmanager.com/demo/default2.aspx').needLogin,'EM dynamic login shell');
    test(parseSnapshot('em','<div id="orcidAuthenticationLoginLinkCell"><a>Login using ORCID</a></div>','https://www.editorialmanager.com/demo/mainpage.html').needLogin,'EM nested ORCID login');
    test(parseSnapshot('em','<a href="process.aspx">Submissions Being Processed (1)</a>','https://www.editorialmanager.com/demo/AuthorMainMenu.aspx').folders?.length===1,'EM localized menu heading');
+   const detailURL='https://submission.springernature.com/submission-details/ffffffff-1111-2222-3333-000000000000';
+   test(parseSnapshot('snapp','<h1>Application Unavailable</h1>',detailURL).unavailable,'distinguish Snapp service outage');
+   test(parseSnapshot('snapp','Enter your verification code. Current status Accepted',detailURL).challenge,'stop at a code request');
+   const current='CURRENT STATUS Last update: 11 May 2026 Your submission is in peer review. We invited more than 3 reviewers. 2 reviewers have accepted. We received 1 reviewer report.';
+   test(parseSnapshot('snapp',current,detailURL).items[0]?.status==='Peer review — invited more than 3 reviewer(s); 2 accepted to review; 1 report(s) received','Snapp report detail');
+   test(parseSnapshot('snapp','Current status Decision in progress. Submission history Your submission is in peer review.',detailURL).items[0]?.status==='Decision in progress','avoid past Snapp events');
+   test(parseSnapshot('snapp','Current status Loading',detailURL).items.length===0,'ignore incomplete Snapp label');
+   test(parseSnapshot('em','<form name="loginForm" method="post"><input type="password"><input name="authorLogin"></form>','https://www.editorialmanager.com/demo/login.ashx').needLogin,'EM author login form');
+   test(!api.runtime.getManifest().permissions.includes('cookies'),'no cookie removal permission');
    test(parseSnapshot('generic','<input type="password">').needLogin,'login page');
    test(parseSnapshot('frontiers','<script>accepted for publication</script>1. Initial Validation 5. Review Finalized').emptyShell,'ignore scripts and inactive steps');
    const examples=await import(api.runtime.getURL('data/presets.js'));
