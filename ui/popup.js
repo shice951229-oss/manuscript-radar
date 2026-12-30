@@ -22,14 +22,15 @@ async function render() {
   const attentionCount = active.filter((p) => ['action', 'revision', 'decision'].includes(p.stage || classifyStage(p.status)) || detectStall(p, settings)).length;
 
   lastEl.textContent = meta?.lastFullCheckAt ? `上次：${formatShortDate(meta.lastFullCheckAt)}` : settings.intervalMinutes ? '待首次巡检' : '仅手动巡检';
+  lastEl.title = lastEl.textContent;
   btnCheck.disabled = !!resp.isChecking || !papers.some(canCheck);
   btnCheck.textContent = resp.isChecking ? '巡检中...' : '立即巡检';
 
   statsEl.innerHTML = `
     <div class="pop-stat"><b>${active.length}</b><span>活跃在投</span></div>
-    <div class="pop-stat"><b style="color:#0284c7;">${reviewCount}</b><span>外审中</span></div>
-    <div class="pop-stat"><b style="color:#4f46e5;">${editorCount}</b><span>编辑/提交</span></div>
-    <div class="pop-stat"><b style="color:${attentionCount ? '#dc2626' : '#059669'};">${attentionCount}</b><span>待关注</span></div>
+    <div class="pop-stat"><b class="review">${reviewCount}</b><span>外审中</span></div>
+    <div class="pop-stat"><b class="editor">${editorCount}</b><span>编辑/提交</span></div>
+    <div class="pop-stat"><b class="${attentionCount ? 'attention' : 'clear'}">${attentionCount}</b><span>待关注</span></div>
   `;
 
   const sorted = [...active].sort((a, b) => {
@@ -50,15 +51,23 @@ async function render() {
   listEl.innerHTML = sorted.map((p) => {
     const st = STAGES[p.stage || classifyStage(p.status)] || STAGES.submitted;
     const stall = detectStall(p, settings);
+    const tone = stall ? STAGES.decision : st;
+    const status = esc(p.status || st.label);
+    const owner = esc(String(p.ownerLabel ?? '').trim());
     return `
-      <div class="pop-item ${p.unseen ? 'pinned' : ''}" data-url="${esc(p.checkUrl || '')}">
-        <div class="pop-item-top">
-          <span class="pop-journal">${p.unseen ? '<span class="badge badge-new" style="margin-right:4px;padding:1px 6px;font-size:10px;">新</span>' : ''}${esc(p.journal)}</span>
-          <span class="badge" style="color:${st.color};background:${st.bg};">${esc(stall ? '停滞预警' : st.label)}</span>
-        </div>
-        <div class="pop-title">${esc(p.title)}</div>
-        <div class="faint" style="font-size:10.5px;">${esc(p.ownerLabel || '')} · ${esc(p.status)} · ${formatShortDate(p.updatedAt || p.submittedAt)}</div>
-      </div>
+      <button type="button" class="pop-item ${p.unseen ? 'pinned' : ''}" data-url="${esc(p.checkUrl || '')}">
+        <span class="pop-item-top">
+          ${p.unseen ? '<span class="badge badge-new">新</span>' : ''}
+          <span class="pop-journal pop-clip" title="${esc(p.journal)}">${esc(p.journal)}</span>
+          <span class="badge pop-stage" style="--stage-fg:${tone.color};--stage-bg:${tone.bg}" title="${esc(stall?.reason || st.label)}">${esc(stall ? '停滞预警' : st.label)}</span>
+        </span>
+        <span class="pop-title pop-clip" title="${esc(p.title)}">${esc(p.title || '—')}</span>
+        <span class="pop-meta">
+          ${owner ? `<span class="pop-owner pop-clip" title="${owner}">${owner}</span><span aria-hidden="true">·</span>` : ''}
+          <span class="pop-status pop-clip" title="${status}">${status}</span>
+          <span class="pop-date">${formatShortDate(p.updatedAt || p.submittedAt)}</span>
+        </span>
+      </button>
     `;
   }).join('') || '<div class="muted pop-empty">打开控制台，从期刊库添加第一篇稿件。</div>';
 
@@ -87,6 +96,7 @@ btnCheck.addEventListener('click', async () => {
     await render();
   } catch (err) {
     lastEl.textContent = err.message;
+    lastEl.title = err.message;
     btnCheck.textContent = '重试';
     btnCheck.disabled = false;
   }

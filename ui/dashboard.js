@@ -889,6 +889,9 @@ document.getElementById('journalSearch').addEventListener('input', (e) => {
 
 function checkNote(paper) {
   const message = paper.lastCheckError || '';
+  if (paper.platform === 'wiley' && /登录未完成或触发人机验证/.test(message)) {
+    return '上次未能完成 Wiley 登录。可重试查询，若官网要求验证邮箱或创建密码，请本人完成后再重试。';
+  }
   // These two messages were stored by older versions, including imports.
   // Preserve the original details and don't clear them until a real result.
   if (/未在 Editorial Manager 登录页找到 ORCID|ORCID 已验证，但未能提交 Editorial Manager/.test(message)) {

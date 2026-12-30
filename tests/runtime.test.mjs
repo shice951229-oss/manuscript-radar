@@ -224,6 +224,51 @@ test('release dispatch, alarms and settings stay separate from manuscript activi
   delete local[RELEASE_KEY];
   assert.deepEqual(local,original);
 });
+test('the Wiley worker updates only the selected record, and never changes history on a verification prompt', async t=>{
+  const tabs=api.tabs, original=local;
+  t.after(()=>{api.tabs=tabs; delete api.scripting; local=original;});
+  local={};
+  await store.ensureSeeded();
+  const checkUrl='https://authors.wiley.com/dashboard';
+  const current=await store.addPaper({journal:'Sample A',status:'With Editor',platform:'wiley',checkUrl,manuscriptId:'T-100'});
+  const other=await store.addPaper({journal:'Sample B',status:'Under Review',platform:'wiley',checkUrl,manuscriptId:'T-101'});
+  await store.recordPaperError(current.id,'previous');
+  const before=structuredClone(local.mr_papers.find(p=>p.id===other.id));
+  const tab={id:77,status:'complete',url:'about:blank'};
+  const removed=[];
+  let phase='records';
+  api.tabs={
+    create:async options=>{assert.equal(options.active,false);return tab;},
+    get:async id=>{assert.equal(id,tab.id);return tab;},
+    update:async (id,{url})=>{assert.equal(url,checkUrl);tab.url=url;return tab;},
+    remove:async id=>{removed.push(id);},
+  };
+  api.scripting={executeScript:async ({func,args})=>{
+    if (func.name==='wileyPage') {
+      assert.deepEqual(args,['inspect']);
+      return [{result:phase}];
+    }
+    assert.equal(func.name,'wileyRecords');
+    assert.deepEqual(args,['T-100','']);
+    return [{result:[{manuscriptId:'T-100',status:'Under Review'}]}];
+  }};
+  const select=()=>request('run-check',{paperIds:[current.id]});
+  const first=await select();
+  assert.equal(first.result.ok,1);
+  const saved=structuredClone(local.mr_papers.find(p=>p.id===current.id));
+  assert.equal(saved.status,'Under Review');
+  assert.equal(saved.lastCheckError,null);
+  phase='challenge';
+  const second=await select();
+  assert.equal(second.result.failed,1);
+  const held=local.mr_papers.find(p=>p.id===current.id);
+  assert.match(held.lastCheckError,/安全验证/);
+  assert.equal(held.status,saved.status);
+  assert.deepEqual(held.history,saved.history);
+  assert.deepEqual(local.mr_papers.find(p=>p.id===other.id),before);
+  assert.deepEqual(removed,[77,77]);
+  assert.equal((await getState()).meta.lastFullCheckAt,null);
+});
 test('only authorized local work was performed',()=>{
   assert.equal(calls.network+calls.newTabs,0);
 });

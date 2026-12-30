@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Manuscript Radar · 科研投稿雷达",
   "short_name": "ManuscriptRadar",
-  "version": "1.2.28",
+  "version": "1.2.29",
   "description": "在本机管理稿件、跟踪转投和状态变化。可按需启用定时查询，支持 104 本期刊导航、停滞预警及本机密码加密。",
   "minimum_chrome_version": "121",
   "icons": {

@@ -5,49 +5,100 @@
   <title>Manuscript Radar</title>
   <link rel="stylesheet" href="styles.css">
   <style>
-    body { width: min(390px, 100vw); max-height: 560px; overflow-y: auto; }
+    /* The Chromium host measures intrinsic width before sizing its popup.
+       Using vw here makes the first small viewport determine its own width. */
+    body { width: 390px; max-width: 100%; max-height: 560px; overflow-y: auto; }
+    html { scroll-padding-block: 54px 60px; }
     .pop-empty { padding: 12px 4px; font-size: 13px; text-align: center; }
-    .pop-item { min-width: 0; }
     .pop-head {
-      display: flex; align-items: center; justify-content: space-between;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
       padding: 12px 14px; background: var(--surface); border-bottom: 1px solid var(--border);
       position: sticky; top: 0; z-index: 10;
     }
-    .pop-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 10px 12px; }
+    .pop-head .brand { font-size: 14px; white-space: nowrap; }
+    .pop-head img { width: 22px; height: 22px; }
+    #lastChecked { font-size: 11px; color: var(--muted); }
+    .pop-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 10px 12px; }
     .pop-stat {
       background: var(--surface); border: 1px solid var(--border); border-radius: 9px;
       padding: 7px 6px; text-align: center;
     }
-    .pop-stat b { display: block; font-size: 18px; line-height: 1.1; }
+    .pop-stat b { display: block; font-size: 18px; line-height: 1.1; font-variant-numeric: tabular-nums; }
     .pop-stat span { font-size: 11px; color: var(--muted); }
-    .pop-list { display: grid; gap: 6px; padding: 0 12px 12px; }
+    .pop-stat .review { color: #0369a1; }
+    .pop-stat .editor { color: #4f46e5; }
+    .pop-stat .attention { color: #b91c1c; }
+    .pop-stat .clear { color: #047857; }
+    .pop-list, .pop-item { display: grid; grid-template-columns: minmax(0, 1fr); }
+    .pop-list { gap: 6px; padding: 0 12px 12px; }
     .pop-item {
       background: var(--surface); border: 1px solid var(--border); border-radius: 9px;
-      padding: 8px 10px; display: grid; gap: 3px; cursor: pointer;
+      appearance: none; color: var(--text); text-align: left; line-height: 1.5;
+      padding: 8px 10px; gap: 3px; cursor: pointer; min-width: 0;
     }
     .pop-item:hover { border-color: var(--primary); }
+    .pop-item:focus-visible, .pop-foot .btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
     .pop-item.pinned {
       border-color: var(--ok);
       border-left: 3px solid var(--ok);
       background: linear-gradient(90deg, var(--ok-soft) 0%, var(--surface) 40%);
     }
-    .pop-item-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-    .pop-journal { font-weight: 700; font-size: 13px; }
-    .pop-title { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .pop-item-top, .pop-meta { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .pop-clip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .pop-journal { flex: 1; font-weight: 700; font-size: 13px; }
+    .pop-item .badge { flex: none; }
+    .pop-item .badge-new { padding: 1px 6px; font-size: 10px; }
+    .pop-stage { background: var(--stage-bg); color: color-mix(in srgb, var(--stage-fg) 83%, black); }
+    .pop-title { font-size: 11.5px; color: var(--muted); }
+    .pop-meta { font-size: 11px; line-height: 15px; color: var(--muted); }
+    .pop-owner { max-width: 35%; }
+    .pop-status { flex: 1; }
+    .pop-date { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; margin-left: auto; }
     .pop-foot {
       display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border);
-      background: var(--surface); position: sticky; bottom: 0;
+      background: var(--surface); position: sticky; bottom: 0; z-index: 10;
     }
     .pop-foot .btn { flex: 1; justify-content: center; }
+    @media (prefers-color-scheme: dark) {
+      .pop-stat .review { color: #7dd3fc; }
+      .pop-stat .editor { color: #a5b4fc; }
+      .pop-stat .attention { color: #fca5a5; }
+      .pop-stat .clear { color: #6ee7b7; }
+      .pop-title { color: #c1cddd; }
+      .pop-stage {
+        background: color-mix(in srgb, var(--stage-fg) 22%, var(--surface));
+        color: color-mix(in srgb, var(--stage-fg) 38%, white);
+      }
+      .pop-foot .btn-primary { background: #2563eb; border-color: #3b82f6; }
+      .pop-foot .btn-primary:hover { background: #1d4ed8; }
+    }
+    @media (max-width: 310px) {
+      .pop-head, .pop-foot { padding: 9px 8px; gap: 6px; }
+      .pop-head .brand { font-size: 13px; gap: 5px; }
+      .pop-head img { width: 19px; height: 19px; }
+      .pop-head { flex-wrap: wrap; }
+      .pop-stats { padding: 8px; gap: 4px; }
+      .pop-stat { padding: 5px 0; }
+      .pop-stat span { font-size: 10px; }
+      .pop-list { padding: 0 8px 8px; }
+      .pop-item { padding: 7px 8px; }
+      .pop-meta { gap: 4px; }
+      .pop-stage { padding: 2px 5px; font-size: 11px; }
+      .pop-foot .btn { padding-inline: 4px; font-size: 12px; }
+    }
+    @media (max-width: 207px) {
+      .pop-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .pop-foot { flex-wrap: wrap; }
+    }
   </style>
 </head>
 <body>
   <div class="pop-head">
-    <div class="brand" style="font-size:14px;">
-      <img src="../icons/48.png" style="width:22px;height:22px;" alt="">
+    <div class="brand">
+      <img src="../icons/48.png" alt="">
       <span>Manuscript Radar</span>
     </div>
-    <span class="faint" id="lastChecked" style="font-size:11px;"></span>
+    <span class="pop-clip" id="lastChecked" role="status"></span>
   </div>
   <section id="releaseBanner" class="release-banner release-compact" role="status" hidden></section>
   <div class="pop-stats" id="stats"></div>

@@ -33,6 +33,43 @@ async function verifyExtension() {
      test($('#btnCheck').disabled && !!$('.pop-empty'), 'popup starts with no active checks');
      test((await message('check-parser')).mode === 'document','popup messaging');
      size('popup');
+     // The empty state doesn't exercise intrinsic sizing, long words or
+     // pinned badges. Render the real popup again in an isolated frame.
+     const journals = ['European Radiology', 'Neuropsychobiology', 'BMC Musculoskeletal Disorders',
+       'VeryLongUnbrokenJournalName'.repeat(4), 'Sample journal'];
+     const papers = journals.map((journal,i) => ({
+       id:'demo-p'+(i+1), journal, title:'A long sample title '.repeat(6),
+       status:i===4?'Editor Invited':'Awaiting HE Assignment', stage:'editor',
+       ownerLabel:i===3?'A research group with a long name':i===2?'':'Demo',
+       updatedAt:Date.now()-86400000*(i===4?60:i), unseen:i===3,
+     }));
+     await api.storage.local.set({mr_papers:papers});
+     const frame=document.createElement('iframe');
+     frame.style.cssText='position:fixed;top:0;left:0;border:0;width:390px;height:540px;';
+     frame.src=api.runtime.getURL('ui/popup.html');
+     document.body.append(frame);
+     await waitFor(()=>frame.contentDocument?.querySelectorAll('.pop-item').length===papers.length,'populated popup');
+     const doc=frame.contentDocument;
+     const items=[...doc.querySelectorAll('.pop-item')];
+     test(items[0].matches('button.pinned') && items[0].querySelector('.badge-new'),'pinned record stays first and keyboard accessible');
+     test(items[0].querySelector('.pop-journal').title===journals[3] &&
+       items[0].querySelector('.pop-title').title===papers[3].title,'unabridged hover labels');
+     test(items.some(el=>el.querySelector('.pop-stage').textContent==='停滞预警'),'stall is visible');
+     for (const width of [224,320,390,480]) {
+       frame.style.width=width+'px';
+       frame.getBoundingClientRect();
+       const rect=el=>el.getBoundingClientRect();
+       test(doc.documentElement.scrollWidth<=width && doc.body.offsetWidth===Math.min(390,width),'popup width '+width);
+       const heights=items.map(el=>rect(el).height);
+       test(Math.max(...heights)-Math.min(...heights)<=1 && Math.max(...heights)<85,'uniform three-row cards '+width);
+       test(items.every(el=>['.pop-stage','.pop-date'].every(sel=>{
+         const part=el.querySelector(sel);
+         return part.scrollWidth<=part.clientWidth+1 && rect(part).right<rect(el).right &&
+           rect(part).left>rect(el).left && rect(part).height<25;
+       })),'badges and dates contained '+width);
+       test(rect(doc.querySelector('#btnOpen')).right<=width && rect(doc.querySelector('#btnCheck')).left>=0,'footer fits '+width);
+     }
+     frame.remove();
      result.errors=window.errors;
      return JSON.stringify(result);
    }

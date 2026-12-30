@@ -1,5 +1,6 @@
 import { connectEmOrcid, emSite, loginLinkedEmRecord, orcidNumber, sameEmSite, trackEmChildren } from './lib/em-login.js';
 import { webext } from './lib/webext.js';
+import { checkWiley, wileyOrigin } from './lib/wiley.js';
 import { createReleaseService, LATEST, RELEASE_ALARM } from './lib/releases.js';
 import { parseHtml } from './lib/parser-host.js';
 import { isOriginAllowed, canCheck, isDemoPaper, isOrcidUrl, allowsPlatformLogin } from './lib/constants.js';
@@ -444,7 +445,7 @@ async function checkInHiddenWindow(tabId, paper, account, secret, settings, curr
       ? await waitForEmReady(tabId)
       : paper.platform === 'snapp'
         ? await waitForSnappReady(tabId)
-        : (paper.platform === 'frontiers' || paper.platform === 'wiley')
+        : paper.platform === 'frontiers'
           ? await waitForTableItems(tabId, paper.platform, 12000)
           : await extractAndParse(tabId, paper.platform));
   } catch (err) {
@@ -777,7 +778,7 @@ async function createSilentWorker() {
   return { tabId: win?.tabs?.[0]?.id || null, ownedWinId: win?.id || null };
 }
 
-async function runCheckQueue(paperIds = null) {
+async function runCheckQueue(paperIds = null, scheduled = false) {
   if (isChecking) {
     return { skipped: true, reason: 'already-running' };
   }
@@ -856,6 +857,7 @@ async function runCheckQueue(paperIds = null) {
       }
 
       const currentOrcidIdRef = { id: null };
+      const wileyAttempts = new Set();
 
       if (hiddenTabId) {
         for (const paper of needWindow) {
@@ -880,8 +882,20 @@ async function runCheckQueue(paperIds = null) {
           const account = accMap.get(paper.accountId) || null;
           const children = trackEmChildren(webext, hiddenTabId, paper.platform === 'em' ? emSite(paper.checkUrl) : null);
           try {
-            const secret = account ? await getAccountSecret(account.id) : null;
-            const match = await checkInHiddenWindow(hiddenTabId, paper, account, secret, settings, currentOrcidIdRef);
+            let match;
+            if (paper.platform === 'wiley') {
+              if (wileyOrigin(paper.checkUrl) !== 'https://authors.wiley.com') {
+                throw new Error('请将 Wiley 稿件的查询网址设为 Wiley Authors 控制台。');
+              }
+              await webext.tabs.update(hiddenTabId, {url:paper.checkUrl});
+              match = await checkWiley({
+                api:webext, tabId:hiddenTabId, paper, account, getSecret:getAccountSecret,
+                allowLogin:!scheduled, attempts:wileyAttempts,
+              });
+            } else {
+              const secret = account ? await getAccountSecret(account.id) : null;
+              match = await checkInHiddenWindow(hiddenTabId, paper, account, secret, settings, currentOrcidIdRef);
+            }
             const res = await applyMatchResult(paper, match, settings, 'bg-tab');
             results.ok++;
             if (res.changed) results.changed++;
@@ -938,7 +952,7 @@ webext.alarms?.onAlarm?.addListener(async (alarm) => {
     return;
   }
   if (alarm.name === ALARM_NAME && (await getAllState()).settings.intervalMinutes > 0) {
-    await runCheckQueue();
+    await runCheckQueue(null, true);
   }
 });
 
