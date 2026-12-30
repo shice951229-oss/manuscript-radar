@@ -1,5 +1,6 @@
 import { connectEmOrcid, emSite, loginLinkedEmRecord, orcidNumber, sameEmSite, trackEmChildren } from './lib/em-login.js';
 import { webext } from './lib/webext.js';
+import { createReleaseService, LATEST, RELEASE_ALARM } from './lib/releases.js';
 import { parseHtml } from './lib/parser-host.js';
 import { isOriginAllowed, canCheck, isDemoPaper, isOrcidUrl, allowsPlatformLogin } from './lib/constants.js';
 import { getAllState, ensureSeeded, recordPaperStatus, recordPaperError, appendLog, setMeta, saveSettings } from './lib/store.js';
@@ -17,6 +18,7 @@ import {
 } from './content/autofill.js';
 
 const ALARM_NAME = 'mr-auto-check';
+const releases = createReleaseService(webext);
 let isChecking = false;
 let activePaperIds = [];
 
@@ -923,9 +925,18 @@ webext.runtime.onStartup?.addListener(async () => {
   await ensureSeeded();
   await syncAlarm();
   await updateBadge();
+  await releases.perform('startup').catch(() => {});
+});
+
+webext.notifications?.onClicked?.addListener((id) => {
+  if (id === 'mr-version') webext.tabs.create({ url: LATEST }).catch(() => {});
 });
 
 webext.alarms?.onAlarm?.addListener(async (alarm) => {
+  if (alarm.name === RELEASE_ALARM) {
+    await releases.perform('auto').catch(() => {});
+    return;
+  }
   if (alarm.name === ALARM_NAME && (await getAllState()).settings.intervalMinutes > 0) {
     await runCheckQueue();
   }
@@ -935,6 +946,9 @@ webext.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || msg.target === 'offscreen') return false;
   (async () => {
     switch (msg.type) {
+      case 'release':
+        sendResponse({ ok: true, update: await releases.perform(msg.action, msg.value) });
+        break;
       case 'check-parser': {
         // Only synthetic data is used, both here and in the settings self-test.
         const parsed = await parseHtml('generic',

@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {canCheck, isOriginAllowed, allowsPlatformLogin, isOrcidUrl} from '../lib/constants.js';
 import {MAINSTREAM_JOURNALS, JOURNAL_CATEGORIES} from '../data/journals.js';
 import {PRESET_PAPERS} from '../data/presets.js';
+import {KEY as RELEASE_KEY, RELEASE_ALARM} from '../lib/releases.js';
 
 const manifest = JSON.parse(await readFile(new URL('../manifest.json',import.meta.url),'utf8'));
 const calls = { network: 0, newTabs: 0, openedParsers: 0, messages: 0 };
@@ -206,6 +207,22 @@ test('unreadable stored ciphertext is preserved',async()=>{
   await assert.rejects(vault.setAccountSecret('tmp',{username:'demo',password:'fake'}),/不完整/);
   await assert.rejects(vault.deleteAccountSecret('tmp'),/不完整/);
   assert.deepEqual(local,before);
+});
+test('release dispatch, alarms and settings stay separate from manuscript activity',async()=>{
+  const original = structuredClone(local);
+  const now = Date.now();
+  local[RELEASE_KEY] = {tag:'v99.0.1',attemptedAt:now,checkedAt:now,packages:['Windows']};
+  const result = await request('release',{action:'auto'});
+  assert.ok(result.ok && result.update.show);
+  assert.equal(result.update.installed,manifest.version);
+  assert.ok(alarms.has(RELEASE_ALARM) && !alarms.has('mr-auto-check'));
+  await api.alarms.onAlarm.dispatch({name:RELEASE_ALARM});
+  assert.equal((await request('release',{action:'enabled',value:false})).update.enabled,false);
+  assert.ok(!alarms.has(RELEASE_ALARM));
+  await api.alarms.onAlarm.dispatch({name:RELEASE_ALARM});
+  assert.equal((await request('release',{action:'unknown'})).ok,false);
+  delete local[RELEASE_KEY];
+  assert.deepEqual(local,original);
 });
 test('only authorized local work was performed',()=>{
   assert.equal(calls.network+calls.newTabs,0);

@@ -1,17 +1,44 @@
 # Manuscript Radar · 科研投稿雷达
 
-## 本地适配版 1.2.27.2
+在浏览器本地管理稿件、账号和转投记录，按需查询投稿状态。初次安装默认只手动巡检。
 
-基于 [上游 1.2.27](https://github.com/shice951229-oss/manuscript-radar/tree/7ca9199dde762392f0139edc5730b400beba9db7)。本目录是可继续开发的工作副本。
+## [下载正式版](https://github.com/shice951229-oss/manuscript-radar/releases/latest) · v1.2.28
+
+**从 1.2.27.2 或更早版本升级的用户，请先手动更新一次。** 旧版没有检查更新的代码。升级前在「设置与备份」导出 JSON 并妥善保管。
+
+| 使用环境 | 在发布页选择 | 安装方法 |
+| --- | --- | --- |
+| Windows · Edge、Chrome 或支持 Chromium 扩展的 ego lite | `Manuscript-Radar-Windows-v….zip` | 解压到固定目录，如 `C:\Extensions\Manuscript-Radar` |
+| macOS · ego lite、Chrome、Edge 等 Chromium 浏览器 | `Manuscript-Radar-ego-lite-v….zip` | 解压到固定目录 |
+| macOS · Safari 或接入 WKWebExtension 的宿主 | `Manuscript-Radar-Safari-v….zip` | 按 [Apple 的运行说明](https://developer.apple.com/documentation/safariservices/running-your-safari-web-extension)加载临时扩展，长期分发需另行打包签名 |
+
+**Chromium 首次安装**　打开 `edge://extensions/` 或 `chrome://extensions/`，启用开发者模式，选「加载已解压的扩展程序」，选择直接包含 `manifest.json` 的文件夹。Windows 和 macOS 的 Chromium 包使用相同程序。请从发布页 Assets 下载对应平台包。
+
+**Chromium 就地升级**　保存未完成的编辑，等当前巡检结束，将解压后的内容覆盖到原扩展文件夹，保持路径和浏览器配置不变。打开扩展管理页，在原卡片点「重新加载」，再打开控制台核对版本和数据。**不要先卸载，也不要换目录重新安装。** 可参考 [Edge 重新加载说明](https://learn.microsoft.com/en-us/microsoft-edge/extensions/getting-started/extension-sideloading)和 [Chrome 重新加载说明](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#reload)。
+
+**跨电脑迁移**　在原设备导出 JSON，将文件安全传到另一台电脑，在「设置与备份」输入原备份密码并导入。导入会替换目标端的稿件、账号列表及巡检设置，请先备份目标端已有数据。JSON 只加密密码库，稿件和账号备注为明文。各设备独立保存数据，不自动同步。
+
+### 更新提示
+
+从 v1.2.28 起，首次打开弹窗或控制台后，默认每 24 小时最多自动检查一次 [GitHub 最新正式发布](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)。检查时只读取这个公开仓库的发布信息，省略登录凭据，不发送稿件、账号、密码或本机版本。不会下载执行远程代码或自动安装。
+
+有新版本时，弹窗和控制台会显示更新说明与对应平台的下载入口。找不到匹配包时可查看发布页。支持桌面通知的浏览器还会尝试提醒一次。可以选择「7 天后提醒」，也可以在「设置与备份 → 版本更新」关闭自动检查或随时手动检查。断网或请求受限时保留上次核实的结果。版本检查与稿件巡检互不影响。
+
+还未安装新版的用户可以在 GitHub 仓库的 Watch → Custom 中订阅 Releases，详见 [GitHub 通知设置](https://docs.github.com/en/subscriptions-and-notifications/get-started/configuring-notifications)。
+
+### 从源码构建
 
 | 环境 | 构建命令 | 解析路径 |
 | --- | --- | --- |
-| ego lite / Chromium | `node tools/build.mjs ego-lite ../dist/ego-lite` | MV3 Service Worker 和 [Offscreen API](https://developer.chrome.com/docs/extensions/reference/api/offscreen) |
+| Windows · Edge / Chrome / ego lite | `node tools/build.mjs windows ../dist/windows` | MV3 Service Worker 和 [Offscreen API](https://developer.chrome.com/docs/extensions/reference/api/offscreen) |
+| macOS · ego lite / Chromium | `node tools/build.mjs ego-lite ../dist/ego-lite` | 同 Windows |
 | macOS Safari / WebKit | `node tools/build.mjs safari ../dist/safari` | 非持久后台文档和 DOMParser |
 
-构建无第三方依赖，建议使用 Node.js 22.12 或更高版本。每个目标使用独立目录。ego lite 在 `chrome://extensions/` 中加载构建目录。Safari 选择 Safari 构建目录或其 ZIP，[Apple 文档](https://developer.apple.com/documentation/safariservices/running-your-safari-web-extension)说明了临时加载与正式分发的区别。WKWebView 宿主还需要接入 [WKWebExtensionController](https://developer.apple.com/documentation/webkit/wkwebextensioncontroller)。
+构建不依赖第三方包，建议使用 Node.js 22.12 或更高版本。选择独立、空白的输出目录。WKWebView 宿主需接入 [WKWebExtensionController](https://developer.apple.com/documentation/webkit/wkwebextensioncontroller)。
 
-### 本地变更
+发布时用 Python 3.9+ 执行 `python3 tools/package.py ../dist/release`（Windows 可用 `py -3 tools/package.py ../dist/release`）。脚本从同一个 manifest 生成三个 ZIP 和 `SHA256SUMS.txt`，并核对 Chromium 两包完全一致。使用与版本对应的 `vX.Y.Z` 正式标签，保留脚本生成的文件名，供插件识别下载入口。
+
+### 登录和查询
 
 - Editorial Manager 等待动态登录框，在原登录页处理 ORCID 返回。期刊改用已有账号选择页时，仅接受页面上唯一且与绑定值一致的 ORCID。不会选择重新绑定账号。新授权、验证码和身份不符都会停止自动操作。
 - 「查询未完成」可快速筛选，单篇点「重试查询」，多篇点「选择重试」并逐项勾选。提交空列表不会触发全量巡检。只在读取到匹配稿件后清除相应的失败提示。
@@ -29,15 +56,9 @@ node --test tests/*.test.mjs
 sh tests/webkit/run.sh
 ```
 
-第一条使用模拟浏览器接口，检查权限、初始化、消息通信、离屏页面并发、稿件识别、备份保护、EM 登录返回、账号一致性和临时标签清理。第二条要求 macOS 15.4 或更新版本、支持 WKWebExtension 的 SDK 和命令行开发工具。测试程序在非持久上下文中启动后台、控制台和弹窗，只用虚构数据。可把构建后的 Safari 文件夹或 ZIP 的绝对路径作为脚本参数。两种测试均不请求真实投稿网站。
+第一条检查三个构建、版本比较、下载地址、提醒频率、断网与限流、权限、消息通信、离屏解析、备份、EM 登录返回、账号匹配和临时标签清理。第二条要求 macOS 15.4 或更新版本、支持 WKWebExtension 的 SDK 和命令行开发工具。测试程序在非持久上下文中启动后台、控制台和弹窗，只用虚构数据。可把 Safari 构建文件夹或 ZIP 的绝对路径作为脚本参数。两种测试均不请求真实投稿网站。
 
 ---
-
-以下为原版功能背景，适配版的安装步骤和默认值以上文为准。
-
-一款面向**科研人员与课题组**的通用 Manifest V3 浏览器扩展（支持 Chrome / Edge / Brave / ego-lite 等 Chromium 内核浏览器）。
-
-**纯本机运行、无任何第三方服务器、零遥测、多账号 AES-256-GCM 加密存储。**
 
 ![Manuscript Radar 界面预览](assets/dashboard-preview.jpg)
 
@@ -60,21 +81,9 @@ sh tests/webkit/run.sh
 5. **全流程科研管理工具**
    - **转投轨迹追踪**：把同一篇论文历次拒稿、建议转投、搁置与当前期刊串联成完整时间线。
    - **停滞预警 & 一键催稿信**：超过自定义天数阈值自动标黄/标红预警，并可一键生成并复制定制英文进度问询邮件。
-   - **导出与加密备份**：支持一键导出 Markdown / CSV 汇总表，以及使用用户密码（PBKDF2-SHA256 + AES-GCM）加密的 JSON 备份与恢复。
+   - **导出与备份**　支持 Markdown / CSV 汇总表和 JSON 备份。备份密码用于加密 JSON 中的密码库（PBKDF2-SHA256 + AES-GCM）。
 
 > 完整版本变更请查看 [CHANGELOG.md](CHANGELOG.md)。
-
----
-
-## 安装步骤（Chrome / Edge / ego-lite）
-
-1. 克隆或下载本仓库到本地：
-   ```bash
-   git clone https://github.com/shice951229-oss/manuscript-radar.git
-   ```
-2. 打开浏览器地址栏，输入 **`chrome://extensions`**（Edge 为 **`edge://extensions`**）。
-3. 开启右上角 **「开发者模式」**。
-4. 点击 **「加载已解压的扩展程序」**，选择仓库根目录即可完成安装。
 
 ---
 

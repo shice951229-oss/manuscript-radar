@@ -544,3 +544,28 @@ main.wrap { padding-top: 20px; padding-bottom: 48px; }
 @media (prefers-color-scheme: dark) {
   .alert-strip.query-incomplete, #filterFailed:not(.active) { color: #fcd68a; }
 }
+
+/* One update notice for both full-size and compact extension views. */
+.release-banner, .release-line {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.release-banner {
+  margin: 16px 0 0; padding: 13px 16px; border-radius: var(--radius);
+  background: var(--primary-soft); border: 1px solid var(--border); border-left: 3px solid var(--primary);
+}
+.release-banner > div { flex: 1 1 280px; }
+.release-banner strong { display: block; font-size: 14px; }
+.release-banner small, .release-help { color: var(--muted); font-size: 12px; }
+.release-compact { margin: 10px 12px 0; padding: 10px; gap: 7px; }
+.release-compact > div { flex-basis: 100%; }
+.release-banner a.btn:hover, .release-line a.btn:hover { text-decoration: none; }
+.release-toggle { display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+.release-toggle input { margin: 0; accent-color: var(--primary); }
+#releaseInstalled { font-size: 13px; font-weight: 500; color: var(--muted); }
+#releaseStatus[data-error] { color: var(--warn); }
+@media (prefers-color-scheme: dark) {
+  #releaseStatus[data-error] { color: #fcd68a; }
+  #releasePage, .release-banner a:not(.btn) { color: #93c5fd; }
+  .release-banner .btn-primary, #releasePackage { background: #1d4ed8; border-color: #3b82f6; }
+}

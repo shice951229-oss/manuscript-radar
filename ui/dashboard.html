@@ -29,6 +29,7 @@
   </header>
 
   <main class="wrap">
+    <section id="releaseBanner" class="release-banner" role="status" hidden></section>
     <!-- Tab 1: Papers -->
     <section class="panel active" id="panel-papers">
       <div id="welcome" class="section-card welcome" hidden>
@@ -142,6 +143,19 @@
 
     <!-- Tab 5: Settings & Backup -->
     <section class="panel" id="panel-settings">
+      <div class="section-card" id="releaseSettings">
+        <div class="compat-line">
+          <h3>版本更新 <span id="releaseInstalled"></span></h3>
+          <button type="button" class="btn btn-sm" id="releaseCheck">检查更新</button>
+        </div>
+        <div class="release-line">
+          <span id="releaseStatus" role="status">正在读取版本信息…</span>
+          <a id="releasePage" target="_blank" rel="noopener noreferrer" href="https://github.com/shice951229-oss/manuscript-radar/releases/latest">查看发布页</a>
+          <a id="releasePackage" class="btn btn-sm btn-primary" target="_blank" rel="noopener noreferrer" hidden></a>
+        </div>
+        <label class="release-toggle"><input type="checkbox" id="releaseAuto" disabled> 自动检查新版本并提醒我</label>
+        <div class="release-help muted">每 24 小时最多自动检查一次，开关即时生效。只读取 GitHub 公开发布信息，不发送稿件、账号或密码，也不会自动安装。更新前请导出备份。</div>
+      </div>
       <div class="section-card" id="compatibility">
         <h3>浏览器兼容性</h3>
         <div class="compat-line">
@@ -225,5 +239,6 @@
 
   <div class="toast" id="toast" role="status"></div>
   <script src="dashboard.js" type="module"></script>
+  <script src="updates.js" type="module"></script>
 </body>
 </html>

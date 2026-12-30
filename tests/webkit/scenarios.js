@@ -24,6 +24,10 @@ async function verifyExtension() {
   };
   const state = async()=> (await message('get-state')).state;
   try {
+   await waitFor(()=>$('#releaseBanner')?.textContent.includes('v99.0.1'),'cached release in extension UI');
+   test($('#releaseBanner .btn-primary').href==='https://github.com/shice951229-oss/manuscript-radar/releases/download/v99.0.1/Manuscript-Radar-Safari-v99.0.1.zip','Safari package selected');
+   test($('#releaseBanner a').rel.includes('noreferrer') && $('#releaseBanner a').href.endsWith('/releases/tag/v99.0.1'),'release details');
+   size('new version notice');
    if ($('#btnOpen')) {
      await waitFor(()=>document.querySelectorAll('.pop-stat').length===4,'popup stats');
      test($('#btnCheck').disabled && !!$('.pop-empty'), 'popup starts with no active checks');
@@ -38,6 +42,16 @@ async function verifyExtension() {
    test($('#btnCheckAll').disabled && $('#welcome').hidden===false, 'first-use controls');
    size('home');
    await waitFor(()=>$('#startupCheck')?.dataset.state==='ready' && document.title.includes('本机自检通过'),'first launch local check');
+   $('[data-tab="settings"]').click();
+   test($('#releaseInstalled').textContent==='v'+api.runtime.getManifest().version && $('#releaseAuto').checked && !$('#releasePackage').hidden,'release settings');
+   size('version settings');
+   $('#releaseBanner button').click();
+   await waitFor(()=>$('#releaseBanner').hidden && $('#releaseStatus').textContent.includes('暂缓提醒'),'snoozed notice');
+   test(!$('#releasePackage').hidden && (await message('release',{action:'status'})).update.paused,'manual download while snoozed');
+   $('#releaseAuto').click();
+   await waitFor(()=>!$('#releaseAuto').disabled && !$('#releaseAuto').checked,'disable update checks');
+   test(!(await message('release',{action:'status'})).update.enabled && (await state()).settings.intervalMinutes===0,'independent settings');
+   $('[data-tab="papers"]').click();
    $('#btnTest').click();
    await waitFor(()=>$('#compatResult').textContent.includes('已正确识别'),'WebKit background parser');
    const emptyCheck=await message('run-check');
@@ -92,6 +106,7 @@ async function verifyExtension() {
    const saved=await vault.getAccountSecret(account.id);
    test(saved?.password===salt && !JSON.stringify(await api.storage.local.get(null)).includes(salt),'encrypted local storage round trip');
    const backup=await store.exportFullBackup(pass);
+   test(!backup.includes('v99.0.1') && !backup.includes('mr_release_status_v1'),'update cache excluded from backup');
    test(!backup.includes(salt) && !!JSON.parse(backup).secrets.ct,'backup password protection');
    let noPass=false;
    try {await store.importFullBackup(backup,'')} catch{noPass=true}

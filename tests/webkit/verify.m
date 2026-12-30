@@ -7,6 +7,7 @@ static WKWebExtensionContext *ctx;
 static WKWebView *view;
 static NSString *script;
 static NSString *snapshotPath;
+static NSURL *pageURL;
 
 static void fail(NSError *error) {
     NSLog(@"Error: %@ %@ %@", error.localizedDescription, error.userInfo, ctx.errors);
@@ -26,6 +27,16 @@ static void done(void) {
 @end
 @implementation Checker
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
+    // Use a static extension resource before starting the UI. Seed only this
+    // non-persistent profile so all of the scenarios can run offline.
+    if ([webView.URL.lastPathComponent isEqualToString:@"styles.css"]) {
+        NSString *init = @"const api=globalThis.browser ?? globalThis.chrome; await api.storage.local.set({mr_release_status_v1:{tag:'v99.0.1',packages:['Safari','Windows','ego-lite'],attemptedAt:Date.now(),checkedAt:Date.now(),notified:'v99.0.1'}});";
+        [view callAsyncJavaScript:init arguments:@{} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id v, NSError *error) {
+            if (error) fail(error);
+            [view loadRequest:[NSURLRequest requestWithURL:pageURL]];
+        }];
+        return;
+    }
     [view callAsyncJavaScript:script arguments:@{} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id v, NSError *error) {
         if (error) fail(error);
         NSDictionary *result = [NSJSONSerialization JSONObjectWithData:[v dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
@@ -82,8 +93,9 @@ int main(int argc, const char *argv[]) {
                 view=[[WKWebView alloc] initWithFrame:NSMakeRect(0,0,width,width==390 ? 550 : 780) configuration:options];
                 checker=[Checker new];
                 view.navigationDelegate=checker;
-                NSURL *url = name ? [NSURL URLWithString:name relativeToURL:ctx.baseURL].absoluteURL : ctx.optionsPageURL;
-                [view loadRequest:[NSURLRequest requestWithURL:url]];
+                pageURL = name ? [NSURL URLWithString:name relativeToURL:ctx.baseURL].absoluteURL : ctx.optionsPageURL;
+                NSURL *fixture = [NSURL URLWithString:@"ui/styles.css" relativeToURL:ctx.baseURL].absoluteURL;
+                [view loadRequest:[NSURLRequest requestWithURL:fixture]];
             }];
         }];
         [NSApp run];

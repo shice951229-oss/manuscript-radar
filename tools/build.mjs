@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const [target, directory] = process.argv.slice(2);
-if (!['ego-lite', 'safari'].includes(target) || !directory) {
-  throw new Error('Usage: node tools/build.mjs ego-lite|safari DESTINATION');
+if (!['windows', 'ego-lite', 'safari'].includes(target) || !directory) {
+  throw new Error('Usage: node tools/build.mjs windows|ego-lite|safari DESTINATION');
 }
 const dest = resolve(directory);
 if (dest === resolve(root)) throw new Error('Choose a separate destination.');
@@ -14,7 +14,7 @@ const files = [
   'LICENSE', 'background.js', 'content/autofill.js', 'content/em-login.js', 'lib/em-login.js', 'data/journals.js', 'data/presets.js',
   'icons/16.png', 'icons/48.png', 'icons/128.png', 'lib/constants.js', 'lib/normalize.js',
   'lib/parsers.js', 'lib/parser-host.js', 'lib/snapshot.js', 'lib/store.js', 'lib/vault.js',
-  'lib/webext.js', 'ui/dashboard.html', 'ui/dashboard.js', 'ui/popup.html', 'ui/popup.js', 'ui/styles.css',
+  'lib/webext.js', 'lib/releases.js', 'ui/updates.js', 'ui/dashboard.html', 'ui/dashboard.js', 'ui/popup.html', 'ui/popup.js', 'ui/styles.css',
 ];
 if (target === 'safari') {
   delete manifest.minimum_chrome_version;
