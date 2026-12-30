@@ -1,4 +1,5 @@
-import { STAGES, PLATFORMS, ROLE_LABELS, CAS_TIERS, JCR_TIERS } from '../lib/constants.js';
+import { webext } from '../lib/webext.js';
+import { canCheck, isDemoPaper, STAGES, PLATFORMS, ROLE_LABELS, CAS_TIERS, JCR_TIERS } from '../lib/constants.js';
 import { MAINSTREAM_JOURNALS, JOURNAL_CATEGORIES } from '../data/journals.js';
 import {
   classifyStage,
@@ -18,7 +19,7 @@ import {
   clearLogs,
   exportFullBackup,
   importFullBackup,
-  resetToPresets,
+  loadExamples,
   papersToMarkdown,
   papersToCsv,
   markPaperSeen,
@@ -27,6 +28,10 @@ import {
 import { setAccountSecret, deleteAccountSecret, getSavedSecretFlags } from '../lib/vault.js';
 
 let appState = null;
+let checking = false;
+let connected = false;
+let pendingChecks = new Set();
+let pollHandle;
 let secretFlags = {};
 let activeFilter = 'all';
 let casFilterVal = 'all';
@@ -40,6 +45,14 @@ let journalJcrVal = 'all';
 let journalSearchText = '';
 
 const expandedTimelines = new Set();
+const defaultTitle = document.title;
+document.getElementById('appVersion').textContent = '科研投稿雷达 v' + webext.runtime.getManifest().version;
+
+function accountOptions(selected = '') {
+  const choices = appState.accounts.filter((a) => !/^demo-/.test(a.id) || a.id === selected);
+  return '<option value="">不绑定 · 使用当前登录状态</option>' +
+    choices.map((a) => `<option value="${esc(a.id)}" ${a.id === selected ? 'selected' : ''}>${esc(a.label)}</option>`).join('');
+}
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -49,7 +62,8 @@ function showToast(msg) {
   const t = document.getElementById('toast');
   t.textContent = msg;
   t.classList.add('show');
-  setTimeout(() => t.classList.remove('show'), 2600);
+  clearTimeout(showToast.timeout);
+  showToast.timeout = setTimeout(() => t.classList.remove('show'), 3600);
 }
 
 function openModal(title, html) {
@@ -82,13 +96,29 @@ document.getElementById('journalDatalist').innerHTML = MAINSTREAM_JOURNALS
   .join('');
 
 async function loadAndRender() {
-  const resp = await chrome.runtime.sendMessage({ type: 'get-state' });
+  const resp = await webext.runtime.sendMessage({ type: 'get-state' }).catch(() => null);
   appState = resp?.ok ? resp.state : await getAllState();
-  secretFlags = await getSavedSecretFlags();
+  try {
+    secretFlags = await getSavedSecretFlags();
+  } catch (err) {
+    secretFlags = {};
+    showToast(err.message);
+  }
 
-  const btnAll = document.getElementById('btnCheckAll');
-  btnAll.disabled = !!resp?.isChecking;
-  btnAll.textContent = resp?.isChecking ? '静默巡检中...' : '静默巡检全部';
+  connected = !!resp?.ok;
+  checking = !!resp?.isChecking;
+  pendingChecks = new Set(resp?.activePaperIds || []);
+  clearTimeout(pollHandle);
+  // If the user reopened the dashboard during a check, refresh once it ends.
+  if (checking) {
+    const watch = async () => {
+      const state = await webext.runtime.sendMessage({ type: 'check-progress' }).catch(() => null);
+      if (state?.isChecking) pollHandle = setTimeout(watch, 1800);
+      else await loadAndRender();
+    };
+    pollHandle = setTimeout(watch, 1800);
+  }
+  if (!connected) showToast('后台无法连接，当前只显示本机记录。请在设置中运行自检。');
   const lastEl = document.getElementById('lastCheckText');
   if (appState.meta?.lastFullCheckAt) {
     const d = new Date(appState.meta.lastFullCheckAt);
@@ -96,7 +126,7 @@ async function loadAndRender() {
     lastEl.textContent = `上次：${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
     lastEl.title = `上次巡检：${d.toLocaleString('zh-CN')}`;
   } else {
-    lastEl.textContent = '待首次巡检';
+    lastEl.textContent = appState.settings.intervalMinutes ? '待首次巡检' : '仅手动巡检';
     lastEl.title = '';
   }
 
@@ -190,7 +220,8 @@ function renderOwnerDropdown() {
   const owners = [...new Set(appState.papers.map((p) => p.ownerLabel || '未指定'))];
   const prev = ownerFilterVal;
   sel.innerHTML = `<option value="all">全部人员</option>` + owners.map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join('');
-  sel.value = owners.includes(prev) ? prev : 'all';
+  ownerFilterVal = owners.includes(prev) ? prev : 'all';
+  sel.value = ownerFilterVal;
 }
 
 function filteredPapers() {
@@ -198,6 +229,7 @@ function filteredPapers() {
   const q = searchText.toLowerCase().trim();
   return papers.filter((p) => {
     const st = p.stage || classifyStage(p.status);
+    if (activeFilter === 'failed' && (!p.lastCheckError || !canCheck(p))) return false;
     if (activeFilter === 'review' && st !== 'review') return false;
     if (activeFilter === 'editor' && !['editor', 'submitted'].includes(st)) return false;
     if (activeFilter === 'attention' && !['action', 'revision', 'decision'].includes(st) && !detectStall(p, settings)) return false;
@@ -227,6 +259,12 @@ function filteredPapers() {
 
 function renderPapers() {
   const list = document.getElementById('paperList');
+  const empty = !appState.papers.length;
+  document.getElementById('welcome').hidden = !empty;
+  document.querySelector('#panel-papers .toolbar').hidden = empty;
+  document.getElementById('tierSummary').hidden = empty;
+  list.hidden = empty;
+  if (!empty) document.title = defaultTitle + ' · ' + appState.papers.length + ' 条记录';
   const markBtn = document.getElementById('btnMarkAllSeen');
   const unseenTotal = appState.papers.filter((p) => p.unseen).length;
   if (markBtn) {
@@ -237,7 +275,8 @@ function renderPapers() {
   const rows = filteredPapers();
 
   if (!rows.length) {
-    list.innerHTML = `<div class="section-card muted" style="text-align:center;">没有符合当前筛选条件的稿件。</div>`;
+    renderCheckControls();
+    list.innerHTML = `<div class="section-card muted" style="text-align:center;">${activeFilter === 'failed' ? '当前筛选下没有未完成的查询。' : '没有符合当前筛选条件的稿件。'}</div>`;
     return;
   }
 
@@ -267,6 +306,7 @@ function renderPapers() {
           ${p.unseen ? `<span class="badge badge-new">新变动 · 已置顶</span>` : ''}
           <span class="badge" style="color:${st.color};background:${st.bg};">${esc(st.label)}</span>
           <span class="badge" style="color:${role.color};background:${role.bg};">${esc(role.label)}</span>
+          ${isDemoPaper(p) ? '<span class="badge badge-outline">离线示例</span>' : ''}
           <span class="paper-journal">${esc(p.journal)}</span>
           ${p.manuscriptId ? `<span class="badge badge-outline mono">${esc(p.manuscriptId)}</span>` : ''}
           <span class="grow"></span>
@@ -281,6 +321,7 @@ function renderPapers() {
           <span>状态：<strong>${esc(p.status)}</strong></span>
           <span>提交：${formatShortDate(p.submittedAt)}</span>
           <span>更新：${formatShortDate(p.updatedAt)}${elapsedDays != null ? `（${elapsedDays}天）` : ''}</span>
+          ${p.lastCheckedAt && !p.lastCheckError ? '<span>核对时间 ' + esc(displayCheckTime(p.lastCheckedAt)) + '</span>' : ''}
           <span>账号：${esc(acc ? acc.label : '未绑定')} ${hasPwd ? '<b style="color:#059669;">✓已存密</b>' : '<span class="faint">未存密</span>'}</span>
         </div>
         ${chainHtml}
@@ -297,13 +338,13 @@ function renderPapers() {
           </div>
         ` : ''}
         ${p.lastCheckError ? `
-          <div class="alert-strip error">
-            <span>上次静默查询提示：${esc(p.lastCheckError)}</span>
+          <div class="alert-strip query-incomplete">
+            <span title="${esc(p.lastCheckError)}"><strong>上次查询未完成 ${esc(displayCheckTime(p.lastCheckedAt))}</strong>　${esc(checkNote(p))}</span>
           </div>
         ` : ''}
         <div class="paper-actions">
-          ${p.checkUrl ? `<a class="btn btn-sm" href="${esc(p.checkUrl)}" target="_blank">打开投稿页</a>` : ''}
-          <button class="btn btn-sm" data-act="check" data-id="${esc(p.id)}">静默查询</button>
+          ${/^https:\/\//i.test(p.checkUrl) ? `<a class="btn btn-sm" href="${esc(p.checkUrl)}" target="_blank" rel="noopener noreferrer">打开投稿页</a>` : ''}
+          <button class="btn btn-sm" data-act="check" data-id="${esc(p.id)}" ${isDemoPaper(p) ? 'disabled' : ''}>静默查询</button>
           <button class="btn btn-sm" data-act="edit" data-id="${esc(p.id)}">更新状态/编辑</button>
           <button class="btn btn-sm" data-act="transfer" data-id="${esc(p.id)}">记录转投</button>
           <button class="btn btn-sm" data-act="email" data-id="${esc(p.id)}">催稿信</button>
@@ -325,6 +366,7 @@ function renderPapers() {
     `;
   }).join('');
 
+  renderCheckControls();
   list.querySelectorAll('button[data-act]').forEach((btn) => {
     btn.addEventListener('click', () => handlePaperAction(btn.dataset.act, btn.dataset.id));
   });
@@ -383,11 +425,11 @@ function renderJournalsTab() {
 }
 
 function openAddPaperModal(presetJournal = null) {
-  const accOpts = appState.accounts.map((a) => `<option value="${esc(a.id)}">${esc(a.label)}</option>`).join('');
+  const accOpts = accountOptions();
   const j = presetJournal;
   openModal('新增在投稿件', `
     <div class="form-row"><label>期刊名称（可搜索）</label><input class="input" id="npJournal" list="journalDatalist" value="${esc(j?.name || '')}" placeholder="输入期刊名自动带出分区与网址"></div>
-    <div class="form-row"><label>论文标题</label><textarea class="textarea" id="npTitle" style="min-height:60px;"></textarea></div>
+    <div class="form-row"><label>论文标题</label><textarea class="textarea" id="npTitle" placeholder="填入完整标题或下方稿件号，便于核对登录后的稿件" style="min-height:60px;"></textarea></div>
     <div class="form-row"><label>归属人</label><input class="input" id="npOwner" value="自己"></div>
     <div class="form-row"><label>作者角色</label>
       <select class="select" id="npRole">
@@ -402,16 +444,16 @@ function openAddPaperModal(presetJournal = null) {
         <select class="select" id="npCas">
           <option value="1区" ${j?.cas === '1区' ? 'selected' : ''}>中科院 1区</option>
           <option value="2区" ${j?.cas === '2区' ? 'selected' : ''}>中科院 2区</option>
-          <option value="3区" ${!j || j?.cas === '3区' ? 'selected' : ''}>中科院 3区</option>
+          <option value="3区" ${j?.cas === '3区' ? 'selected' : ''}>中科院 3区</option>
           <option value="4区" ${j?.cas === '4区' ? 'selected' : ''}>中科院 4区</option>
-          <option value="">未分级</option>
+          <option value="" ${!j ? 'selected' : ''}>未分级</option>
         </select>
         <select class="select" id="npJcr">
           <option value="Q1" ${j?.jcr === 'Q1' ? 'selected' : ''}>JCR Q1</option>
-          <option value="Q2" ${!j || j?.jcr === 'Q2' ? 'selected' : ''}>JCR Q2</option>
+          <option value="Q2" ${j?.jcr === 'Q2' ? 'selected' : ''}>JCR Q2</option>
           <option value="Q3" ${j?.jcr === 'Q3' ? 'selected' : ''}>JCR Q3</option>
           <option value="Q4" ${j?.jcr === 'Q4' ? 'selected' : ''}>JCR Q4</option>
-          <option value="">未分级</option>
+          <option value="" ${!j ? 'selected' : ''}>未分级</option>
         </select>
         <input class="input" id="npIf" type="number" step="0.1" value="${esc(j?.if || '')}" placeholder="IF">
       </div>
@@ -469,6 +511,7 @@ function openAddPaperModal(presetJournal = null) {
     closeModal();
     showToast('已添加稿件');
     await loadAndRender();
+    document.querySelector('[data-tab="papers"]').click();
   });
 }
 
@@ -478,31 +521,14 @@ async function handlePaperAction(act, id) {
 
   if (act === 'seen') {
     await markPaperSeen(id);
-    await chrome.runtime.sendMessage({ type: 'update-badge' }).catch(() => {});
+    await webext.runtime.sendMessage({ type: 'update-badge' }).catch(() => {});
     await loadAndRender();
   } else if (act === 'timeline') {
     if (expandedTimelines.has(id)) expandedTimelines.delete(id);
     else expandedTimelines.add(id);
     renderPapers();
   } else if (act === 'check') {
-    showToast(`正在静默查询 ${paper.journal}...`);
-    try {
-      const resp = await chrome.runtime.sendMessage({ type: 'run-check', paperIds: [id] });
-      if (!resp) {
-        showToast('后台服务未响应（请按 F5 刷新当前页面后重试）');
-      } else if (!resp.ok) {
-        showToast(`查询出错：${resp.error || '未知错误'}`);
-      } else if (resp.result?.skipped) {
-        showToast('已有巡检任务正在后台运行，请稍候再试');
-      } else if (resp.result?.ok) {
-        showToast(`${paper.journal} 查询完成${resp.result.changed ? '（有新变动，已置顶）' : ''}`);
-      } else {
-        showToast(`查询跳过：${resp.result?.errors?.[0]?.error || '未获取到状态，请查看「设置与备份」日志'}`);
-      }
-    } catch (e) {
-      showToast(/invalidated/i.test(e?.message || '') ? '扩展已更新，请按 F5 刷新当前页面' : `通信失败：${e?.message || e}`);
-    }
-    await loadAndRender();
+    await startChecks([id]);
   } else if (act === 'email') {
     const mail = generateInquiryEmail(paper);
     openModal(`英文催稿/问询信 · ${paper.journal}`, `
@@ -513,11 +539,18 @@ async function handlePaperAction(act, id) {
       </div>
     `);
     document.getElementById('btnCopyMail').addEventListener('click', async () => {
-      await navigator.clipboard.writeText(document.getElementById('mailPreview').value);
-      showToast('催稿信已复制到剪贴板！');
+      const preview = document.getElementById('mailPreview');
+      try {
+        await navigator.clipboard.writeText(preview.value);
+        showToast('催稿信已复制到剪贴板');
+      } catch {
+        preview.focus();
+        preview.select();
+        showToast('浏览器未允许写入剪贴板，已选中全文，请按 ⌘C 复制');
+      }
     });
   } else if (act === 'edit') {
-    const accOpts = appState.accounts.map((a) => `<option value="${esc(a.id)}" ${a.id === paper.accountId ? 'selected' : ''}>${esc(a.label)}</option>`).join('');
+    const accOpts = accountOptions(paper.accountId);
     const curCas = extractCasTier(paper.casRank);
     const curJcr = extractJcrTiers(paper.jcrQuartile)[0] || '';
     openModal(`编辑稿件 · ${paper.journal}`, `
@@ -583,7 +616,7 @@ async function handlePaperAction(act, id) {
       await loadAndRender();
     });
   } else if (act === 'transfer') {
-    const accOpts = appState.accounts.map((a) => `<option value="${esc(a.id)}">${esc(a.label)}</option>`).join('');
+    const accOpts = accountOptions();
     openModal(`记录转投 · 原刊 ${paper.journal}`, `
       <div class="muted" style="font-size:12px;">当前期刊将自动归档进该篇论文的「转投轨迹」中，不会丢失历史记录。</div>
       <div class="form-row"><label>原刊结果说明</label><input class="input" id="trReason" value="Rejected / 转投"></div>
@@ -677,7 +710,7 @@ function renderAccounts() {
       const username = grid.querySelector(`[data-u="${id}"]`).value.trim();
       const password = grid.querySelector(`[data-p="${id}"]`).value;
       if (!username || !password) return showToast('请填写完整的用户名和密码');
-      await setAccountSecret(id, { username, password });
+      try { await setAccountSecret(id, { username, password }); } catch (err) { return showToast(err.message); }
       showToast('已 AES-GCM 加密保存到本机');
       await loadAndRender();
     });
@@ -685,7 +718,7 @@ function renderAccounts() {
 
   grid.querySelectorAll('[data-clear-sec]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      await deleteAccountSecret(btn.dataset.clearSec);
+      try { await deleteAccountSecret(btn.dataset.clearSec); } catch (err) { return showToast(err.message); }
       showToast('已清除该账号密码');
       await loadAndRender();
     });
@@ -694,7 +727,7 @@ function renderAccounts() {
   grid.querySelectorAll('[data-del-acc]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       if (!confirm('确认删除该账号配置？')) return;
-      await deleteAccountSecret(btn.dataset.delAcc);
+      try { await deleteAccountSecret(btn.dataset.delAcc); } catch (err) { return showToast(err.message); }
       await deleteAccount(btn.dataset.delAcc);
       await loadAndRender();
     });
@@ -731,7 +764,11 @@ function renderChains() {
 
 function renderSettings() {
   const s = appState.settings;
-  document.getElementById('setInterval').value = String(s.intervalMinutes ?? 240);
+  const interval = document.getElementById('setInterval');
+  interval.disabled = !webext.alarms?.create;
+  interval.value = String(interval.disabled ? 0 : s.intervalMinutes ?? 0);
+  document.getElementById('notifyLabel').hidden = !webext.notifications?.create;
+  document.getElementById('btnExamples').hidden = !!(appState.papers.length || appState.accounts.length);
   document.getElementById('setStallEditor').value = String(s.stallEditorDays ?? 30);
   document.getElementById('setStallReview').value = String(s.stallReviewDays ?? 120);
   document.getElementById('setNotify').checked = !!s.notifyOnChange;
@@ -759,6 +796,42 @@ function downloadText(filename, content, mime = 'text/plain;charset=utf-8') {
 }
 
 // Event bindings
+document.querySelectorAll('[data-go]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelector(`#navTabs [data-tab="${btn.dataset.go}"]`).click();
+    if (btn.dataset.go === 'settings') {
+      document.getElementById('backupPass').focus();
+    } else document.getElementById('journalSearch').focus();
+  });
+});
+
+async function checkParser() {
+  const button = document.getElementById('btnTest');
+  const result = document.getElementById('compatResult');
+  const status = document.getElementById('startupCheck');
+  if (button.disabled) return;
+  button.disabled = true;
+  status.dataset.state = 'pending';
+  result.textContent = status.textContent = '正在解析本机样本…';
+  try {
+    const reply = await webext.runtime.sendMessage({ type: 'check-parser' });
+    if (!reply?.ok) throw new Error(reply?.error || '后台未响应');
+    const method = reply.mode === 'document' ? '后台页面' : '离屏页面';
+    result.textContent = `后台通信正常，${method}已正确识别样本稿件号和外审状态。未连接投稿网站。`;
+    status.dataset.state = 'ready';
+    status.textContent = '本机自检通过 · 后台通信与状态解析正常';
+    if (!appState.papers.length) document.title = '科研投稿雷达 · 本机自检通过';
+  } catch (err) {
+    result.textContent = '自检未通过，' + err.message;
+    status.dataset.state = 'error';
+    status.textContent = '本机自检未通过，请在「设置与备份」查看详情。';
+    document.title = '科研投稿雷达 · 自检未通过';
+  } finally {
+    button.disabled = false;
+  }
+}
+document.getElementById('btnTest').addEventListener('click', checkParser);
+
 document.getElementById('navTabs').querySelectorAll('.tab').forEach((tab) => {
   tab.addEventListener('click', () => {
     document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
@@ -814,29 +887,108 @@ document.getElementById('journalSearch').addEventListener('input', (e) => {
   renderJournalsTab();
 });
 
-document.getElementById('btnCheckAll').addEventListener('click', async () => {
-  const btn = document.getElementById('btnCheckAll');
-  btn.disabled = true;
-  btn.textContent = '静默巡检中...';
-  showToast('正在后台静默巡检全部稿件（不会打断当前页面）...');
-  try {
-    const resp = await chrome.runtime.sendMessage({ type: 'run-check' });
-    if (!resp) {
-      showToast('后台服务未响应（请按 F5 刷新页面后重试）');
-    } else if (!resp.ok) {
-      showToast(`巡检出错：${resp.error || '未知错误'}`);
-    } else if (resp.result?.skipped) {
-      showToast('已有巡检任务正在后台运行，请稍候再试');
-    } else {
-      const r = resp.result || {};
-      const changedTip = r.changed > 0 ? `，变化 ${r.changed}（已置顶）` : `，变化 ${r.changed || 0}`;
-      showToast(`巡检完成：成功 ${r.ok || 0}（纯静默 ${r.silentOk || 0}）${changedTip}，跳过 ${r.failed || 0}`);
-    }
-  } catch (e) {
-    showToast(/invalidated/i.test(e?.message || '') ? '扩展已更新，请按 F5 刷新当前页面' : `通信失败：${e?.message || e}`);
+function checkNote(paper) {
+  const message = paper.lastCheckError || '';
+  // These two messages were stored by older versions, including imports.
+  // Preserve the original details and don't clear them until a real result.
+  if (/未在 Editorial Manager 登录页找到 ORCID|ORCID 已验证，但未能提交 Editorial Manager/.test(message)) {
+    return '上次未能完成期刊登录。可用新版重试，成功后会自动移除此提示。';
   }
-  await loadAndRender();
+  return message;
+}
+
+function displayCheckTime(raw) {
+  if (!raw || !Number.isFinite(new Date(raw).getTime())) return '';
+  return new Date(raw).toLocaleString('zh-CN', {
+    month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+  });
+}
+
+function renderCheckControls() {
+  const all = document.getElementById('btnCheckAll');
+  const progress = document.getElementById('checkProgress');
+  const retry = document.getElementById('btnRetry');
+  const failed = document.getElementById('filterFailed');
+  const failures = appState.papers.filter(p => p.lastCheckError && canCheck(p));
+  failed.hidden = !failures.length && activeFilter !== 'failed';
+  failed.textContent = '查询未完成 (' + failures.length + ')';
+  retry.hidden = !filteredPapers().some(p => p.lastCheckError && canCheck(p));
+  retry.disabled = !connected || checking;
+  all.disabled = !connected || checking || !appState.papers.some(canCheck);
+  all.textContent = checking ? '查询中…' : '静默巡检全部';
+  progress.hidden = !checking;
+  progress.textContent = checking ? '正在后台查询' + (pendingChecks.size ? ' ' + pendingChecks.size + ' 篇稿件' : '') + '，可继续浏览。' : '';
+  for (const btn of document.querySelectorAll('[data-act="check"]')) {
+    const paper = appState.papers.find(p => p.id === btn.dataset.id);
+    btn.disabled = !connected || checking || !paper || !canCheck(paper);
+    btn.textContent = pendingChecks.has(paper?.id) ? '查询中…' : paper?.lastCheckError ? '重试查询' : '静默查询';
+  }
+}
+
+async function startChecks(ids) {
+  if (checking || (ids && !ids.length)) return;
+  checking = true;
+  pendingChecks = new Set(ids || appState.papers.filter(canCheck).map(p => p.id));
+  renderCheckControls();
+  try {
+    const request = ids ? { type: 'run-check', paperIds: ids } : { type: 'run-check' };
+    const resp = await webext.runtime.sendMessage(request);
+    if (!resp?.ok) throw new Error(resp?.error || '后台服务未响应，请刷新页面。');
+    const result = resp.result;
+    if (result.skipped) showToast('已有查询正在进行，请稍候。');
+    else if (ids?.length === 1) {
+      showToast(result.ok ? (result.changed ? '查询完成，状态已更新并置顶。' : '查询完成，状态无变化。') :
+        (result.errors?.[0]?.error || '未获取到状态，原记录已保留。'));
+    } else {
+      showToast('查询完成，成功 ' + result.ok + ' 篇，变化 ' + result.changed + ' 篇，未完成 ' + result.failed + ' 篇。');
+    }
+  } catch (err) {
+    showToast(/invalidated/i.test(err.message) ? '扩展已更新，请刷新当前页面。' : err.message);
+  } finally {
+    checking = false;
+    pendingChecks.clear();
+    await loadAndRender();
+  }
+}
+
+document.getElementById('btnRetry').addEventListener('click', () => {
+  const candidates = filteredPapers().filter(p => p.lastCheckError && canCheck(p));
+  if (checking || !candidates.length) return;
+  const items = candidates.map((p, i) =>
+    '<label class="retry-row"><input type="checkbox" data-retry="' + i + '">' +
+    '<span><strong>' + esc(p.journal) + '</strong><small>' + esc(p.title) + '</small></span></label>'
+  ).join('');
+  openModal('选择要重试的稿件',
+    '<p class="muted">只查询勾选的稿件。使用不同的 ORCID 账号时，浏览器可能切换登录会话。</p>' +
+    '<div class="retry-list">' + items + '</div>' +
+    '<div class="retry-actions"><button class="btn" id="selectFailed">全选当前列表</button>' +
+    '<button class="btn btn-primary" id="retrySelected" disabled>查询所选 (0)</button></div>');
+  const boxes = Array.from(document.querySelectorAll('#modalBody [data-retry]'));
+  const submit = document.getElementById('retrySelected');
+  const all = document.getElementById('selectFailed');
+  const chosen = () => boxes.filter(el => el.checked).map(el => candidates[Number(el.dataset.retry)].id);
+  const update = () => {
+    const n = chosen().length;
+    submit.disabled = n === 0;
+    submit.textContent = '查询所选 (' + n + ')';
+    all.textContent = n === boxes.length ? '取消全选' : '全选当前列表';
+  };
+  boxes.forEach(box => box.addEventListener('change', update));
+  all.addEventListener('click', () => {
+    const on = !boxes.every(el => el.checked);
+    boxes.forEach(box => { box.checked = on; });
+    update();
+  });
+  submit.addEventListener('click', () => {
+    const ids = chosen();
+    if (!ids.length || checking) return;
+    closeModal();
+    startChecks(ids);
+  });
 });
+
+
+document.getElementById('btnCheckAll').addEventListener('click', () => startChecks(null));
 
 document.getElementById('btnAddPaper').addEventListener('click', () => openAddPaperModal(null));
 
@@ -853,7 +1005,7 @@ document.getElementById('btnAddAccount').addEventListener('click', async () => {
 });
 
 document.getElementById('btnSaveSettings').addEventListener('click', async () => {
-  await chrome.runtime.sendMessage({
+  const saved = await webext.runtime.sendMessage({
     type: 'save-settings',
     settings: {
       intervalMinutes: Number(document.getElementById('setInterval').value),
@@ -861,7 +1013,8 @@ document.getElementById('btnSaveSettings').addEventListener('click', async () =>
       stallReviewDays: Number(document.getElementById('setStallReview').value) || 120,
       notifyOnChange: document.getElementById('setNotify').checked,
     },
-  });
+  }).catch((err) => ({ ok: false, error: err.message }));
+  if (!saved?.ok) return showToast(saved?.error || '设置未生效，请重新打开控制台');
   showToast('设置已保存并生效');
   await loadAndRender();
 });
@@ -879,7 +1032,7 @@ document.getElementById('btnExportBackup').addEventListener('click', async () =>
   try {
     const json = await exportFullBackup(pass);
     downloadText(`manuscript-radar-backup-${formatShortDate(Date.now())}.json`, json, 'application/json');
-    showToast('加密备份已导出！');
+    showToast('已导出本机备份');
   } catch (e) {
     showToast(e.message);
   }
@@ -892,23 +1045,27 @@ document.getElementById('btnImportBackup').addEventListener('click', () => {
 document.getElementById('backupFileInput').addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
+  e.target.value = '';
   const pass = document.getElementById('backupPass').value;
   try {
+    if ((appState.papers.length || appState.accounts.length) && !confirm('导入会替换当前稿件、账号列表和设置。确认已保存需要保留的数据并继续？')) return;
     const text = await file.text();
     const res = await importFullBackup(text, pass);
+    await webext.runtime.sendMessage({ type: 'sync-alarm' });
     showToast(`恢复完成：${res.papers} 篇稿件，${res.accounts} 个账号，${res.secrets} 个加密密码`);
     await loadAndRender();
   } catch (err) {
     showToast(err.message);
   }
-  e.target.value = '';
 });
 
-document.getElementById('btnResetPresets').addEventListener('click', async () => {
-  if (!confirm('确认重置示例数据？（会清除本机已录入的密码）')) return;
-  await resetToPresets();
-  showToast('已重置');
-  await loadAndRender();
+document.getElementById('btnExamples').addEventListener('click', async () => {
+  if (!confirm('加载 6 篇虚构稿件和 6 个示例账号？示例稿件不会联网巡检。')) return;
+  try {
+    await loadExamples();
+    await loadAndRender();
+    document.querySelector('[data-tab="papers"]').click();
+  } catch (err) { showToast(err.message); }
 });
 
 document.getElementById('btnClearLogs').addEventListener('click', async () => {
@@ -918,9 +1075,19 @@ document.getElementById('btnClearLogs').addEventListener('click', async () => {
 
 document.getElementById('btnMarkAllSeen').addEventListener('click', async () => {
   await markAllSeen();
-  await chrome.runtime.sendMessage({ type: 'update-badge' }).catch(() => {});
+  await webext.runtime.sendMessage({ type: 'update-badge' }).catch(() => {});
   showToast('已全部标为已读');
   await loadAndRender();
 });
 
-loadAndRender();
+// For a new installation, test the complete local parser path once when
+// opening the dashboard. Never send a paper or a login to a portal here.
+loadAndRender().then(async () => {
+  if (!appState.papers.length) await checkParser();
+}).catch((err) => {
+  document.title = '科研投稿雷达 · 初始化失败';
+  const status = document.getElementById('compatResult');
+  status.textContent = '读取本机记录时出错，' + err.message;
+  document.querySelector('[data-tab="settings"]').click();
+  document.getElementById('btnCheckAll').disabled = true;
+});

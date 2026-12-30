@@ -1,4 +1,5 @@
-import { STAGES } from '../lib/constants.js';
+import { webext } from '../lib/webext.js';
+import { STAGES, canCheck } from '../lib/constants.js';
 import { classifyStage, detectStall, formatShortDate } from '../lib/normalize.js';
 
 const statsEl = document.getElementById('stats');
@@ -12,16 +13,16 @@ function esc(s) {
 }
 
 async function render() {
-  const resp = await chrome.runtime.sendMessage({ type: 'get-state' });
-  if (!resp?.ok) return;
+  const resp = await webext.runtime.sendMessage({ type: 'get-state' });
+  if (!resp?.ok) throw new Error(resp?.error || '后台未响应');
   const { papers, settings, meta } = resp.state;
   const active = papers.filter((p) => p.stage !== 'paused');
   const reviewCount = active.filter((p) => (p.stage || classifyStage(p.status)) === 'review').length;
   const editorCount = active.filter((p) => ['editor', 'submitted'].includes(p.stage || classifyStage(p.status))).length;
   const attentionCount = active.filter((p) => ['action', 'revision', 'decision'].includes(p.stage || classifyStage(p.status)) || detectStall(p, settings)).length;
 
-  lastEl.textContent = meta?.lastFullCheckAt ? `上次：${formatShortDate(meta.lastFullCheckAt)}` : '待首次巡检';
-  btnCheck.disabled = !!resp.isChecking;
+  lastEl.textContent = meta?.lastFullCheckAt ? `上次：${formatShortDate(meta.lastFullCheckAt)}` : settings.intervalMinutes ? '待首次巡检' : '仅手动巡检';
+  btnCheck.disabled = !!resp.isChecking || !papers.some(canCheck);
   btnCheck.textContent = resp.isChecking ? '巡检中...' : '立即巡检';
 
   statsEl.innerHTML = `
@@ -59,23 +60,40 @@ async function render() {
         <div class="faint" style="font-size:10.5px;">${esc(p.ownerLabel || '')} · ${esc(p.status)} · ${formatShortDate(p.updatedAt || p.submittedAt)}</div>
       </div>
     `;
-  }).join('');
+  }).join('') || '<div class="muted pop-empty">打开控制台，从期刊库添加第一篇稿件。</div>';
 
   listEl.querySelectorAll('.pop-item').forEach((el) => {
     el.addEventListener('click', () => {
       const url = el.getAttribute('data-url');
-      if (url && /^https:\/\//.test(url)) chrome.tabs.create({ url });
-      else chrome.runtime.openOptionsPage();
+      if (url && /^https:\/\//.test(url)) webext.tabs.create({ url });
+      else webext.runtime.openOptionsPage();
     });
   });
 }
 
-btnOpen.addEventListener('click', () => chrome.runtime.openOptionsPage());
+btnOpen.addEventListener('click', async () => {
+  try {
+    await webext.runtime.openOptionsPage();
+  } catch {
+    await webext.tabs.create({ url: webext.runtime.getURL('ui/dashboard.html') });
+  }
+});
 btnCheck.addEventListener('click', async () => {
   btnCheck.disabled = true;
   btnCheck.textContent = '巡检中...';
-  await chrome.runtime.sendMessage({ type: 'run-check' });
-  await render();
+  try {
+    const reply = await webext.runtime.sendMessage({ type: 'run-check' });
+    if (!reply?.ok) throw new Error(reply?.error || '后台未响应');
+    await render();
+  } catch (err) {
+    lastEl.textContent = err.message;
+    btnCheck.textContent = '重试';
+    btnCheck.disabled = false;
+  }
 });
 
-render();
+render().catch(() => {
+  lastEl.textContent = '后台未响应';
+  listEl.textContent = '请打开控制台，在「设置与备份」中运行本机自检。';
+  btnCheck.disabled = true;
+});

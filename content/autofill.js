@@ -15,10 +15,20 @@ export function setInputValueClean(el, value) {
 }
 
 export function fillOrcidLoginForm(username, password) {
+  if (location.origin !== 'https://orcid.org' || !/^\/signin\/?$/i.test(location.pathname)) return { filled: false, reason: 'origin' };
   const u = document.querySelector('input[formcontrolname="username"], input[name="username"], input[type="email"]');
   const p = document.querySelector('input[formcontrolname="password"], input[name="password"], input[type="password"]');
   if (!u || !p) return { filled: false, reason: 'missing-inputs' };
 
+  if (u.form !== p.form || (p.form && new URL(p.form.action || location.href).origin !== location.origin)) {
+    return { filled: false, reason: 'invalid-form' };
+  }
+  const host = p.form || document;
+  const btn = host.querySelector('#signin-button, button[type="submit"]') ||
+    Array.from(host.querySelectorAll('button')).find(b => /sign in to orcid|登录\s*ORCID/i.test(b.textContent || ''));
+  if (!btn || (btn.hasAttribute('formaction') && new URL(btn.formAction).origin !== location.origin)) {
+    return { filled: false, reason: 'invalid-submit' };
+  }
   const setVal = (el, val) => {
     el.focus();
     const desc = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
@@ -36,14 +46,13 @@ export function fillOrcidLoginForm(username, password) {
 
   setVal(u, username);
   setVal(p, password);
-  const btn = Array.from(document.querySelectorAll('button')).find((b) =>
-    /sign in to orcid/i.test(b.textContent || '')
-  ) || document.querySelector('#signin-button, button[type="submit"]');
-  if (btn) btn.click();
-  return { filled: true, clicked: !!btn, usernameValue: u.value };
+  if (btn.disabled) return { filled: true, clicked: false };
+  btn.click();
+  return { filled: true, clicked: true };
 }
 
 export function clickOrcidAuthorizeButton() {
+  if (location.origin !== 'https://orcid.org') return { clicked: false };
   const btn = document.querySelector('#authorize-button, button[name="authorize"]')
     || Array.from(document.querySelectorAll('button, input[type="submit"]')).find((el) =>
       /\bauthorize(?:\s+access)?\b/i.test((el.textContent || el.value || '').trim())
@@ -51,113 +60,6 @@ export function clickOrcidAuthorizeButton() {
   if (!btn) return { clicked: false };
   btn.click();
   return { clicked: true };
-}
-
-export function triggerEmOrcidLogin(clickLink = true) {
-  const docs = [];
-  const collect = (win, depth = 0) => {
-    if (!win || depth > 3) return;
-    try {
-      if (win.document) docs.push(win.document);
-      for (const fr of Array.from(win.document?.querySelectorAll('iframe, frame') || [])) {
-        try {
-          if (fr.contentWindow && fr.contentDocument?.body) collect(fr.contentWindow, depth + 1);
-        } catch {}
-      }
-    } catch {}
-  };
-  collect(window, 0);
-
-  for (const d of docs) {
-    // 1) EM Identity SSO ORCID button
-    const ssoBtn = d.querySelector('#orcidIdentityLoginButton');
-    const ssoEnabled = String(d.querySelector('#hdnUseOrcidViaIdentity')?.value || '').toLowerCase() === 'true';
-    if (ssoBtn && (ssoEnabled || ssoBtn.offsetParent !== null)) {
-      if (clickLink) ssoBtn.click();
-      return { found: true, mode: 'sso', frameUrl: d.location?.href || '' };
-    }
-
-    // 2) Standard Aries EM ORCID popup login link (e.g. Geriatric Nursing)
-    const popupLink = d.querySelector('#orcidAuthenticationLoginLinkCell a, a[title*="Login using ORCID" i], a[href*="OrcidPopUp.aspx" i]');
-    if (popupLink) {
-      const href = popupLink.getAttribute('href') || '';
-      const relMatch = href.match(/['"]([^'"]*OrcidPopUp\.aspx[^'"]*)['"]/i);
-      const rawUrl = relMatch ? relMatch[1] : (href.includes('OrcidPopUp.aspx') ? href : './DotNetPopUps/OrcidPopUp.aspx?authenticate=1');
-      let popupUrl = '';
-      try {
-        popupUrl = new URL(rawUrl, d.location?.href || location.href).href;
-      } catch {}
-      // Do NOT call popupLink.click() for popup mode; background.js runs popupUrl silently inside the minimized window.
-      return { found: true, mode: 'popup', popupUrl, frameUrl: d.location?.href || '' };
-    }
-  }
-  return { found: false };
-}
-
-export function extractEmOrcidCallback() {
-  const authVal = String(document.querySelector('#orcidAuthenticated')?.value || '').trim();
-  const orcidId = String(document.querySelector('#orcidId')?.value || '').trim();
-  const errText = String(
-    document.querySelector('#LoginError')?.value
-    || document.querySelector('#error_description')?.value
-    || document.querySelector('#error')?.value
-    || ''
-  ).trim();
-  const body = (document.body?.innerText || '').replace(/\s+/g, ' ').trim();
-  const scripts = Array.from(document.querySelectorAll('script')).map((s) => s.textContent || '').join('\n');
-  const mCall = scripts.match(/authenticateOrcid\(\s*([^,\s)]+)\s*,\s*['"]([0-9X-]{15,})['"]\s*\)/i);
-  const authenticated = authVal === '1' || /^true$/i.test(authVal) || (!!mCall && !/^(0|false)$/i.test(mCall[1]));
-  return {
-    authenticated,
-    orcidId: orcidId || (mCall ? mCall[2] : ''),
-    error: errText,
-    bodySnippet: body.slice(0, 260),
-    url: location.href,
-  };
-}
-
-export function submitEmOrcidForm(orcidId) {
-  const docs = [];
-  const collect = (win, depth = 0) => {
-    if (!win || depth > 3) return;
-    try {
-      if (win.document) docs.push(win.document);
-      for (const fr of Array.from(win.document?.querySelectorAll('iframe, frame') || [])) {
-        try {
-          if (fr.contentWindow && fr.contentDocument?.body) collect(fr.contentWindow, depth + 1);
-        } catch {}
-      }
-    } catch {}
-  };
-  collect(window, 0);
-
-  for (const d of docs) {
-    const form = d.querySelector('form[name="loginForm"], #loginForm');
-    const orcidEl = d.querySelector('#orcid, input[name="orcid"]');
-    const authEl = d.querySelector('#orcidAuthenticated, input[name="orcidAuthenticated"]');
-    const loginEl = d.querySelector('#orcidLogin, input[name="orcidLogin"]');
-    if (!form || !orcidEl || !authEl || !loginEl) continue;
-
-    orcidEl.value = orcidId;
-    authEl.value = 'true';
-    loginEl.value = '1';
-
-    let journalCode = '';
-    const sel = d.querySelector('select[name="loginJournalCode"], #loginJournalCode');
-    if (sel?.options && sel.selectedIndex >= 0) {
-      journalCode = sel.options[sel.selectedIndex].value || '';
-    }
-    if (!journalCode) {
-      const m = (d.location?.pathname || location.pathname).match(/^\/([^/]+)\//);
-      journalCode = m ? m[1] : '';
-    }
-    if (journalCode) {
-      form.action = `/${journalCode.toLowerCase()}/login.asp?`;
-    }
-    form.submit();
-    return { submitted: true, journalCode };
-  }
-  return { submitted: false };
 }
 
 export function clickSnappOrcidButton() {
@@ -174,21 +76,32 @@ export function clickSnappOrcidButton() {
 }
 
 export function getPageAuthState() {
+  if (location.origin !== 'https://orcid.org') return null;
   const text = (document.body?.innerText || '').replace(/\s+/g, ' ').trim();
-  const orcidMatch = (location.href + ' ' + text).match(/\b(000[0-9]-\d{4}-\d{4}-\d{3}[0-9X])\b/);
+  const idPattern = /\b(\d{4}-\d{4}-\d{4}-\d{3}[0-9X])\b/i;
+  const id = location.pathname.match(idPattern) ||
+    document.querySelector('#orcid-id, .orcid-id, [data-testid="orcid-id"]')?.textContent?.match(idPattern) ||
+    text.match(idPattern);
+  const visible = el => !!el && !!el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
+  const signedIn = /^\/(?:my-orcid|account)(?:\/|$)/i.test(location.pathname)
+    || (!!id && /sign out|退出登录|注销登录/i.test(text));
   return {
-    url: location.href,
-    hasOrcidInvalid: /invalid sign in details|wrong password|email or orcid id.*not recognized/i.test(text),
-    hasChallenge: /two-factor|2fa|verification code|captcha|recaptcha|verify you are human|one-time passcode/i.test(text),
-    hasAuthorizeBtn: !!document.querySelector('#authorize-button, button[name="authorize"]')
-      || /\bauthorize(?:\s+access)?\b/i.test(text),
-    hasOrcidForm: !!document.querySelector('input[formcontrolname="username"], input[name="username"]'),
-    detectedOrcidId: orcidMatch ? orcidMatch[1] : '',
-    snippet: text.slice(0, 240),
+    isSignedIn: signedIn,
+    hasOrcidInvalid: /invalid sign in details|wrong password|email or orcid id.{0,60}not recognized|密码错误|登录信息无效/i.test(text),
+    hasChallenge: visible(document.querySelector('input[autocomplete="one-time-code"], input[name="verificationCode"]'))
+      || /verify you are human|enter (?:your |the )?(?:verification|authentication|two.factor|one.time) code|complete (?:the )?(?:captcha|recaptcha)|请输入验证码|完成人机验证/i.test(text)
+      || /^\/(?:two-factor|two-step|2fa|mfa)\b/i.test(location.pathname),
+    hasAuthorizeBtn: visible(document.querySelector('#authorize-button, button[name="authorize"]')),
+    hasOrcidForm: visible(document.querySelector('input[formcontrolname="username"], input[name="username"], input[type="email"]')) &&
+      visible(document.querySelector('input[type="password"],input[formcontrolname="password"]')),
+    detectedOrcidId: signedIn && id ? id[1].toUpperCase() : '',
   };
 }
 
-export function fillStandardLoginForm(username, password, preferAuthorBtn = true) {
+export function fillStandardLoginForm(username, password, preferAuthorBtn, expectedOrigin) {
+  if (location.origin !== expectedOrigin || location.origin === 'https://orcid.org') {
+    return { filled: false, reason: 'origin' };
+  }
   // Check top document first, then nested same-origin iframes (Editorial Manager)
   const docs = [];
   const collect = (win, depth = 0) => {
@@ -330,7 +243,7 @@ export function clickEmFolderLink(targetLabel) {
   const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
   const want = norm(targetLabel);
   for (const d of docs) {
-    const a = Array.from(d.querySelectorAll('a')).find((el) => norm(el.textContent) === want || norm(el.textContent).includes('submissions being processed'));
+    const a = Array.from(d.querySelectorAll('a')).find((el) => norm(el.textContent) === want);
     if (a) {
       a.click();
       return { clicked: true, text: norm(a.textContent), href: a.getAttribute('href') || '' };

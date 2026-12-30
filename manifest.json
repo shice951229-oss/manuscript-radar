@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Manuscript Radar · 科研投稿雷达",
   "short_name": "ManuscriptRadar",
-  "version": "1.2.27",
-  "description": "面向科研人员与课题组的通用投稿进度追踪扩展：内置主流期刊库（中科院 1–4 区 / JCR Q1–Q4），支持静默后台查询、多 ORCID 与独立账号并存、转投链路追踪、停滞预警与催稿信生成。纯本机加密存储。",
+  "version": "1.2.27.2",
+  "description": "在本机管理稿件、跟踪转投和状态变化。可按需启用定时查询，支持 104 本期刊导航、停滞预警及本机密码加密。",
   "minimum_chrome_version": "121",
   "icons": {
     "16": "icons/16.png",
@@ -28,12 +28,10 @@
   },
   "permissions": [
     "storage",
-    "unlimitedStorage",
     "alarms",
     "notifications",
     "tabs",
     "scripting",
-    "activeTab",
     "offscreen",
     "clipboardWrite",
     "cookies"
@@ -66,9 +64,6 @@
     "https://www.jci.org/*",
     "https://www.cureus.com/*",
     "https://www.dovepress.com/*"
-  ],
-  "optional_host_permissions": [
-    "https://*/*"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'"

@@ -12,25 +12,36 @@
     <div class="wrap topbar-inner">
       <div class="brand">
         <img src="../icons/48.png" alt="">
-        <span>Manuscript Radar <small>科研投稿雷达 v1.2.27</small></span>
+        <span>Manuscript Radar <small id="appVersion">科研投稿雷达</small></span>
       </div>
       <nav class="tabs" id="navTabs">
-        <button class="tab active" data-tab="papers">稿件雷达</button>
-        <button class="tab" data-tab="journals">主流期刊库</button>
-        <button class="tab" data-tab="accounts">账号矩阵</button>
-        <button class="tab" data-tab="chains">转投轨迹</button>
-        <button class="tab" data-tab="settings">设置与备份</button>
+        <button class="tab active" data-tab="papers" data-compact="稿件" aria-label="稿件雷达"><span>稿件雷达</span></button>
+        <button class="tab" data-tab="journals" data-compact="期刊库" aria-label="主流期刊库"><span>主流期刊库</span></button>
+        <button class="tab" data-tab="accounts" data-compact="账号" aria-label="账号矩阵"><span>账号矩阵</span></button>
+        <button class="tab" data-tab="chains" data-compact="转投" aria-label="转投轨迹"><span>转投轨迹</span></button>
+        <button class="tab" data-tab="settings" data-compact="设置" aria-label="设置与备份"><span>设置与备份</span></button>
       </nav>
       <span class="grow"></span>
       <span class="faint" id="lastCheckText" style="font-size:12px;"></span>
       <button class="btn" id="btnAddPaper">+ 新增稿件</button>
-      <button class="btn btn-primary" id="btnCheckAll">静默巡检全部</button>
+      <button class="btn btn-primary" id="btnCheckAll" disabled>静默巡检全部</button>
     </div>
   </header>
 
   <main class="wrap">
     <!-- Tab 1: Papers -->
     <section class="panel active" id="panel-papers">
+      <div id="welcome" class="section-card welcome" hidden>
+        <div>
+          <h2>开始追踪第一篇稿件</h2>
+          <p>从期刊库选刊，或直接新增稿件。可以沿用浏览器里的登录状态，无需在扩展里保存密码。</p>
+          <div id="startupCheck" role="status"></div>
+        </div>
+        <div class="welcome-actions">
+          <button class="btn btn-primary" data-go="journals">从期刊库添加</button>
+          <button class="btn" data-go="settings">导入已有备份</button>
+        </div>
+      </div>
       <div class="kpi-grid" id="kpiGrid"></div>
       <div class="tier-summary" id="tierSummary"></div>
       <div class="toolbar">
@@ -39,7 +50,9 @@
           <button class="chip" data-filter="review">外审中</button>
           <button class="chip" data-filter="editor">编辑/提交</button>
           <button class="chip" data-filter="attention">待决定/需处理/停滞</button>
+          <button class="chip" data-filter="failed" id="filterFailed" hidden>查询未完成</button>
         </div>
+        <button class="btn btn-sm" id="btnRetry" hidden>选择重试</button>
         <button class="btn btn-sm" id="btnMarkAllSeen" style="display:none;color:var(--ok);border-color:var(--ok);">全部标为已读</button>
         <span class="grow"></span>
         <select class="select" id="casFilter" style="width:auto;min-width:118px;">
@@ -59,6 +72,7 @@
         <select class="select" id="ownerFilter" style="width:auto;min-width:112px;"></select>
         <input class="input" id="searchInput" placeholder="搜索期刊 / 标题 / 稿件号..." style="width:210px;">
       </div>
+      <div id="checkProgress" role="status" aria-live="polite" hidden></div>
       <div class="paper-list" id="paperList"></div>
     </section>
 
@@ -66,7 +80,7 @@
     <section class="panel" id="panel-journals">
       <div class="section-card">
         <h3>主流学术期刊导航库（内置参考分区与投稿入口）</h3>
-        <div class="muted" style="font-size:13px;">涵盖综合顶刊、临床医学、神经科学、精神心理、公卫老年护理、疼痛康复影像、免疫生医、工程/计算机/AI 等主流期刊。点击「添加追踪」即可自动带入平台、投稿地址、中科院 1–4 区、JCR Q1–Q4 及参考 IF。</div>
+        <div class="muted" style="font-size:13px;">涵盖综合顶刊、临床医学、神经科学、精神心理、公卫老年护理、疼痛康复影像、免疫生医、工程/计算机/AI 等主流期刊。点击「添加追踪」即可自动带入平台、投稿地址、中科院 1–4 区、JCR Q1–Q4 及参考 IF。分区与 IF 为项目内置参考值，使用前请核对年度和来源。</div>
         <div class="toolbar">
           <div class="chips" id="journalCatChips"></div>
           <span class="grow"></span>
@@ -95,13 +109,13 @@
       <div class="section-card">
         <h3>多账号本机加密库</h3>
         <div class="muted" style="font-size:13px;">
-          支持<strong>无限个 ORCID / Editorial Manager 独立账号 / Wiley / Frontiers / Karger 账号并存</strong>，适合个人多邮箱或课题组协作查稿。所有密码均使用浏览器本地不可导出的 AES-GCM 密钥（IndexedDB）加密存储，只发往所属官方 HTTPS 登录域名，绝不上传至任何服务器。
+          支持<strong>无限个 ORCID / Editorial Manager 独立账号 / Wiley / Frontiers / Karger 账号并存</strong>，适合个人多邮箱或课题组协作查稿。可不保存密码，直接使用浏览器已登录的会话。保存的密码由本机密钥加密，用于所绑定平台的自动登录。使用 ORCID 自动切换账号时，可能会退出浏览器中该平台现有的登录。
         </div>
       </div>
       <div class="grid-2" id="accountGrid"></div>
       <div class="section-card">
         <h3>+ 添加新账号配置</h3>
-        <div class="acc-form" style="grid-template-columns: 1.2fr 0.8fr 1.2fr auto;">
+        <div class="acc-form" id="accountCreateForm">
           <input class="input" id="newAccLabel" placeholder="备注名（如：个人 · ORCID）">
           <select class="select" id="newAccType">
             <option value="orcid">ORCID 账号</option>
@@ -128,6 +142,13 @@
 
     <!-- Tab 5: Settings & Backup -->
     <section class="panel" id="panel-settings">
+      <div class="section-card" id="compatibility">
+        <h3>浏览器兼容性</h3>
+        <div class="compat-line">
+          <span class="muted" id="compatResult" role="status">用内置样本检查后台通信和稿件状态解析，无需联网或登录。</span>
+          <button class="btn btn-sm" id="btnTest">运行本机自检</button>
+        </div>
+      </div>
       <div class="section-card">
         <h3>静默巡检与预警设置</h3>
         <div class="form-row">
@@ -135,7 +156,7 @@
           <select class="select" id="setInterval" style="max-width:240px;">
             <option value="0">仅手动巡检</option>
             <option value="60">每 1 小时</option>
-            <option value="240">每 4 小时（推荐）</option>
+            <option value="240">每 4 小时</option>
             <option value="720">每 12 小时</option>
             <option value="1440">每 24 小时</option>
           </select>
@@ -151,8 +172,8 @@
         <div class="form-row">
           <label>通知与静默策略</label>
           <div style="display:grid;gap:6px;font-size:13px;">
-            <label><input type="checkbox" id="setNotify"> 状态变化时发送桌面通知</label>
-            <span class="muted" style="font-size:12px;">查询策略已固定为<strong>纯静默后台执行</strong>：优先使用后台 HTTP 请求解析；仅在需要重新登录时短暂开启最小化无焦点后台窗口，完成后自动销毁，不会打断当前浏览界面。</span>
+            <label id="notifyLabel"><input type="checkbox" id="setNotify"> 状态变化时发送桌面通知</label>
+            <span class="muted" style="font-size:12px;">默认仅手动查询。启用定时巡检后，浏览器会按所选周期查询已配置的稿件。动态页面或登录可能短暂使用后台标签页，结束后自动关闭。示例稿件不参与巡检。</span>
           </div>
         </div>
         <div>
@@ -161,17 +182,18 @@
       </div>
 
       <div class="section-card">
-        <h3>导出与加密备份</h3>
+        <h3>导出与备份</h3>
+        <div class="muted">JSON 备份中的密码库已加密，稿件资料与账号备注以明文保存。请妥善保管文件。</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn" id="btnExportMd">导出 Markdown 汇总</button>
           <button class="btn" id="btnExportCsv">导出 CSV 表格</button>
-          <button class="btn btn-danger" id="btnResetPresets">重置示例数据</button>
+          <button class="btn" id="btnExamples">加载离线示例</button>
         </div>
         <div class="form-row" style="margin-top:6px;">
           <label>备份密码（≥8 位）</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <input class="input" type="password" id="backupPass" placeholder="用于加密/解密备份文件" style="max-width:260px;">
-            <button class="btn" id="btnExportBackup">导出加密备份 JSON</button>
+            <input class="input" type="password" id="backupPass" placeholder="用于加密或解密密码库" style="max-width:260px;">
+            <button class="btn" id="btnExportBackup">导出备份 JSON</button>
             <button class="btn" id="btnImportBackup">导入备份 JSON</button>
             <input type="file" id="backupFileInput" accept=".json" hidden>
           </div>
@@ -201,7 +223,7 @@
     </div>
   </div>
 
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast" role="status"></div>
   <script src="dashboard.js" type="module"></script>
 </body>
 </html>

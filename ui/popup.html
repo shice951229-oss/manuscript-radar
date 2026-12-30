@@ -5,7 +5,9 @@
   <title>Manuscript Radar</title>
   <link rel="stylesheet" href="styles.css">
   <style>
-    body { width: 390px; max-height: 560px; overflow-y: auto; }
+    body { width: min(390px, 100vw); max-height: 560px; overflow-y: auto; }
+    .pop-empty { padding: 12px 4px; font-size: 13px; text-align: center; }
+    .pop-item { min-width: 0; }
     .pop-head {
       display: flex; align-items: center; justify-content: space-between;
       padding: 12px 14px; background: var(--surface); border-bottom: 1px solid var(--border);
@@ -50,7 +52,7 @@
   <div class="pop-stats" id="stats"></div>
   <div class="pop-list" id="list"></div>
   <div class="pop-foot">
-    <button class="btn btn-primary" id="btnCheck">立即巡检</button>
+    <button class="btn btn-primary" id="btnCheck" disabled>立即巡检</button>
     <button class="btn" id="btnOpen">打开控制台</button>
   </div>
   <script src="popup.js" type="module"></script>
